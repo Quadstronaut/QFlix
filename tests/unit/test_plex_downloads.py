@@ -174,3 +174,80 @@ def test_downloads_check_counts_only(tmp_path, monkeypatch, capsys):
 def test_migration_invites_with_downloads_on():
     src = (ROOT / "scripts" / "migrate" / "45-plex-invites.py").read_text(encoding="utf-8")
     assert "allowSync=True" in src
+
+
+# --- QFLX-128: share accepted, friend request still pending -----------------
+
+import io                      # noqa: E402
+import json                    # noqa: E402
+import urllib.error            # noqa: E402
+
+V2_SHARE = {
+    "id": 12, "machineIdentifier": "mid", "accepted": True,
+    "deletedAt": None, "leftAt": None,
+    "libraries": [{"id": 999, "key": 9}, {"id": 555, "key": 5}],
+    "sharingSettings": {"allowSync": False, "allowChannels": False,
+                        "allowCameraUpload": False, "filterMovies": None},
+}
+
+
+class PendingFriend(Recorder):
+    """plex.tv for a member whose friendship is pending: the sharings PUT is a
+    404, the share's own v2 record reads and writes normally."""
+
+    def __init__(self, v2):
+        super().__init__(reply=json.dumps(v2))
+
+    def __call__(self, req, timeout=None):
+        if "/api/v2/sharings/" in req.full_url:
+            u = urllib.parse.urlsplit(req.full_url)
+            self.calls.append((req.get_method(), u.path,
+                               dict(urllib.parse.parse_qsl(u.query)), req.data))
+            raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {},
+                                         io.BytesIO(b""))
+        return super().__call__(req, timeout)
+
+
+def test_pending_friendship_falls_back_to_the_share_record():
+    rec = PendingFriend(V2_SHARE)
+    share = PS.parse_shares(XML)[1]
+    client(rec).set_allow_sync(share, True)
+    assert [(m, p) for m, p, _, _ in rec.calls] == [
+        ("PUT", "/api/v2/sharings/102"),
+        ("GET", "/api/v2/shared_servers/12"),
+        ("POST", "/api/v2/shared_servers/12")]
+    sent = json.loads(rec.calls[-1][3])
+    assert sent["machineIdentifier"] == "mid"
+    assert sent["librarySectionIds"] == [555, 999], "library set sent back exactly as read"
+    assert sent["settings"]["allowSync"] is True
+    assert sent["settings"]["allowChannels"] is False, "other settings untouched"
+
+
+@pytest.mark.parametrize("change", [
+    {"libraries": []},
+    {"machineIdentifier": "someone-elses-server"},
+    {"accepted": False},
+    {"deletedAt": "2026-12-01T00:00:00Z"},
+])
+def test_fallback_never_writes_a_library_list_it_cannot_trust(change):
+    rec = PendingFriend(dict(V2_SHARE, **change))
+    with pytest.raises(PS.PlexShareError):
+        client(rec).set_allow_sync(PS.parse_shares(XML)[1], True)
+    assert not [c for c in rec.calls if c[0] == "POST"]
+
+
+def test_other_http_errors_do_not_trigger_the_fallback():
+    class Boom(Recorder):
+        def __call__(self, req, timeout=None):
+            super().__call__(req, timeout)
+            raise urllib.error.HTTPError(req.full_url, 500, "x", {}, io.BytesIO(b""))
+    rec = Boom()
+    with pytest.raises(PS.PlexShareError) as e:
+        client(rec).set_allow_sync(PS.parse_shares(XML)[1], True)
+    assert e.value.http_status == 500 and len(rec.calls) == 1
+
+
+def test_reconcile_reports_the_pending_friend_as_applied():
+    rec = PendingFriend(V2_SHARE)
+    out = G.reconcile_downloads(client(rec), PS.parse_shares(XML), execute=True)
+    assert len(out.applied) == 1 and not out.failed
