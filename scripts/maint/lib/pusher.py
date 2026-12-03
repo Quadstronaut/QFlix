@@ -12,7 +12,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import signal
+import subprocess
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -185,6 +188,99 @@ def _flush_deferred(kuma_url: str) -> bool:
         except Exception as exc:
             log.warning("deferred push %s failed: %s", lbl, exc)
     return not _breaker.is_open
+
+
+# QFLX-129 status-page self-heal. Uptime Kuma is a provider-managed container
+# that nothing else restarts: after the unplanned host reboot of 2026-12-03 it
+# stayed down until an operator ran `app-uptimekuma restart` by hand, and every
+# push monitor was blind for 16 minutes. When Kuma has been unreachable for
+# _KUMA_HEAL_AFTER_S the pusher now runs that restart itself, in a thread so a
+# slow provider command never delays probes, and at most once per
+# _KUMA_HEAL_COOLDOWN_S (a restart on a box still booting can fail; the next
+# attempt gets a calmer box). Set MANITOBA_KUMA_HEAL_AFTER=0 to switch it off.
+_KUMA_HEAL_AFTER_S = float(os.environ.get("MANITOBA_KUMA_HEAL_AFTER", "180"))
+_KUMA_HEAL_COOLDOWN_S = float(os.environ.get("MANITOBA_KUMA_HEAL_COOLDOWN", "300"))
+_KUMA_HEAL_TIMEOUT_S = float(os.environ.get("MANITOBA_KUMA_HEAL_TIMEOUT", "180"))
+_KUMA_HEAL_CMD = ("app-uptimekuma", "restart")
+
+
+class _KumaHeal:
+    """Per-process state; tests reset it with reset_kuma_heal()."""
+
+    def __init__(self) -> None:
+        self.down_since: Optional[float] = None     # monotonic clock
+        self.last_attempt: Optional[float] = None   # monotonic clock
+        self.thread: Optional[threading.Thread] = None
+        self.attempts = 0
+
+
+_kuma_heal = _KumaHeal()
+
+
+def reset_kuma_heal() -> None:
+    global _kuma_heal
+    _kuma_heal = _KumaHeal()
+
+
+def _kuma_reachability(results: Optional[dict]) -> Optional[bool]:
+    """True = Kuma answered a push this cycle, False = it did not, None = this
+    cycle says nothing either way (no pushes attempted, or the cycle crashed)."""
+    if _breaker.is_open:
+        return False
+    if not results:
+        return None
+    values = [str(v) for v in results.values()]
+    if any(v == "ok" or v.startswith("http_") for v in values):
+        return True
+    if any(v == "deferred" or v.startswith("error:") for v in values):
+        return False
+    return None
+
+
+def _run_kuma_restart() -> None:
+    try:
+        proc = subprocess.run(list(_KUMA_HEAL_CMD), capture_output=True, text=True,
+                              timeout=_KUMA_HEAL_TIMEOUT_S)
+        log.warning("kuma self-heal: %s exited %d", " ".join(_KUMA_HEAL_CMD), proc.returncode)
+    except Exception as exc:
+        log.warning("kuma self-heal: %s failed: %s", " ".join(_KUMA_HEAL_CMD), exc)
+
+
+def _kuma_heal_tick(reachable: Optional[bool], *, now: Optional[float] = None) -> bool:
+    """Feed one reachability reading; start a restart when Kuma has been down
+    long enough. Returns True when a restart was started by this call."""
+    now = time.monotonic() if now is None else now
+    if reachable is True:
+        if _kuma_heal.down_since is not None and _kuma_heal.attempts:
+            log.warning("kuma self-heal: Kuma answering again after %d restart(s)",
+                        _kuma_heal.attempts)
+        _kuma_heal.down_since = None
+        _kuma_heal.attempts = 0
+        return False
+    if reachable is None:
+        return False
+    if _kuma_heal.down_since is None:
+        _kuma_heal.down_since = now
+    if _KUMA_HEAL_AFTER_S <= 0 or now - _kuma_heal.down_since < _KUMA_HEAL_AFTER_S:
+        return False
+    if _kuma_heal.thread is not None and _kuma_heal.thread.is_alive():
+        return False
+    if (_kuma_heal.last_attempt is not None
+            and now - _kuma_heal.last_attempt < _KUMA_HEAL_COOLDOWN_S):
+        return False
+    if shutil.which(_KUMA_HEAL_CMD[0]) is None:
+        _kuma_heal.last_attempt = now
+        log.warning("kuma self-heal: %s not on PATH; cannot restart Kuma", _KUMA_HEAL_CMD[0])
+        return False
+    _kuma_heal.last_attempt = now
+    _kuma_heal.attempts += 1
+    log.warning("kuma self-heal: Kuma unreachable for %ds; running %s (attempt %d)",
+                round(now - _kuma_heal.down_since), " ".join(_KUMA_HEAL_CMD),
+                _kuma_heal.attempts)
+    _kuma_heal.thread = threading.Thread(target=_run_kuma_restart, name="kuma-self-heal",
+                                         daemon=True)
+    _kuma_heal.thread.start()
+    return True
 
 
 def _utcnow() -> datetime:
@@ -607,6 +703,8 @@ def serve(
                     log.warning("pusher self-heartbeat failed: %s", exc)
             if run_once:
                 return
+            # QFLX-129: after the self-heartbeat, so a breaker it tripped counts.
+            _kuma_heal_tick(_kuma_reachability(results))
             deadline = time.monotonic() + interval_s
             next_probe = 0.0
             while not _stop and time.monotonic() < deadline:
@@ -622,6 +720,7 @@ def serve(
                         except Exception:
                             log.exception("pusher: deferred flush crashed; continuing")
                         next_probe = time.monotonic() + _STALL_RECHECK_S
+                        _kuma_heal_tick(False if _breaker.is_open else True)
                 time.sleep(1)
     except KeyboardInterrupt:
         log.info("pusher received KeyboardInterrupt, exiting")
