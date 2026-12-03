@@ -67,6 +67,9 @@ class GenericPolicy(_base().HostPolicy):
     def proxy_reload(self) -> Optional[List[str]]:
         return None
 
+    def status_page_restart(self) -> Optional[List[str]]:
+        return None
+
     def quota(self) -> str:
         return "statvfs"
 

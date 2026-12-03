@@ -120,6 +120,11 @@ class HostPolicy:
     def proxy_reload(self) -> Optional[List[str]]:
         raise NotImplementedError
 
+    def status_page_restart(self) -> Optional[List[str]]:
+        """argv that restarts the Uptime Kuma status page on this host, or
+        None when the host has no way to (QFLX-129, pusher self-heal)."""
+        raise NotImplementedError
+
     def quota(self) -> str:
         raise NotImplementedError
 

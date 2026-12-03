@@ -23,6 +23,13 @@
 # exists and is readable+traversable; otherwise RED (kuma-stall-unreachable).
 # Malformed lines are counted and reported (bad_lines=N), never skipped quietly.
 #
+# ACKNOWLEDGED STALLS (QFLX-129): a stall that is explained and over (a host
+# reboot, say) would otherwise keep this red for the whole window. An operator
+# appends one line {"event":"ack","at":<now>,"opened_at":<the stall opened_at>,
+# "reason":<text>}; that one close then stops counting toward max and the
+# message shows acked=N. The stall line itself is never edited or removed. An
+# ack with no reason is a malformed line. An ongoing stall cannot be acked.
+#
 # Exit 0 green / 1 red (STAGE=kuma-stall-over-budget | kuma-stall-ongoing |
 # kuma-stall-unreachable) / 2 could-not-assert (kuma-stall-bad-config: a knob
 # is not a positive number). Detect-only, read-only.
@@ -91,7 +98,8 @@ if not (os.path.isdir(STATE_DIR) and os.access(STATE_DIR, os.R_OK | os.X_OK)):
     fail("kuma-stall-unreachable",
          "state-dir-missing-or-unreadable-cannot-see-the-stall-ledger", 1)
 
-events = []   # (at, kind, seconds, file_order)
+events = []   # (at, kind, seconds, file_order, opened_at)
+acked = set()  # opened_at of stalls an operator acknowledged
 bad = 0
 absent = not os.path.exists(LEDGER)
 if not absent:
@@ -105,16 +113,28 @@ if not absent:
             continue
         try:
             obj = json.loads(line)
-            if not isinstance(obj, dict) or obj.get("event") not in ("open", "close"):
+            if not isinstance(obj, dict) or obj.get("event") not in ("open", "close", "ack"):
                 raise ValueError("event")
             at = parse_ts(obj.get("at"))
+            if obj["event"] == "ack":
+                # QFLX-129: an operator-recorded line naming one closed stall
+                # (by its opened_at) and why it is explained, e.g. a host
+                # reboot. Append-only like the rest; the stall line stays.
+                reason = obj.get("reason")
+                if not isinstance(reason, str) or not reason.strip():
+                    raise ValueError("reason")
+                acked.add(round(parse_ts(obj.get("opened_at")), 1))
+                continue
             secs = None
             if obj["event"] == "close":
                 secs = obj.get("seconds")
                 if isinstance(secs, bool) or not isinstance(secs, (int, float)) or secs < 0:
                     raise ValueError("seconds")
                 secs = float(secs)
-            events.append((at, obj["event"], secs, order))
+            opened = None
+            if obj["event"] == "close" and obj.get("opened_at") is not None:
+                opened = round(parse_ts(obj.get("opened_at")), 1)
+            events.append((at, obj["event"], secs, order, opened))
         except (ValueError, TypeError, OverflowError):
             bad += 1
 
@@ -122,8 +142,11 @@ cutoff = NOW - WINDOW_H * 3600
 recent = [ev for ev in events if ev[0] >= cutoff]
 closes = [ev for ev in recent if ev[1] == "close"]
 count = len(closes)
-worst = max([ev[2] for ev in closes] or [0.0])
+n_acked = len([ev for ev in closes if ev[4] in acked])
+worst = max([ev[2] for ev in closes if ev[4] not in acked] or [0.0])
 trend = "stalls24h=%d max=%ds budget=%s bad_lines=%d" % (count, round(worst), BUD, bad)
+if n_acked:
+    trend += " acked=%d" % n_acked
 if absent:
     trend += " ledger=absent"
 

@@ -191,3 +191,39 @@ def test_max_across_several_stalls(tmp_path):
     r = _run(tmp_path, [_open(9000), _close(8900, 60), _open(5000), _close(4900, 90)])
     assert r.returncode == 0, r.stderr
     assert "stalls24h=2 max=90s" in r.stdout
+
+
+# --- QFLX-129: acknowledged stalls ------------------------------------------
+
+def _ack(ago, seconds, reason="host reboot"):
+    """Ack for the stall closed `ago` seconds back that lasted `seconds`."""
+    d = {"event": "ack", "at": _iso(-10), "opened_at": _iso(-ago - seconds)}
+    if reason is not None:
+        d["reason"] = reason
+    return d
+
+
+def test_acked_over_budget_stall_is_green_and_reported(tmp_path):
+    r = _run(tmp_path, [_open(3600 + 978), _close(3600, 978), _ack(3600, 978)])
+    assert r.returncode == 0, r.stderr
+    assert "stalls24h=1" in r.stdout and "acked=1" in r.stdout and "max=0s" in r.stdout
+
+
+def test_ack_only_covers_the_stall_it_names(tmp_path):
+    r = _run(tmp_path, [_open(7200 + 978), _close(7200, 978), _ack(7200, 978),
+                        _open(600 + 300), _close(600, 300)])
+    assert r.returncode == 1
+    assert "STAGE=kuma-stall-over-budget" in r.stderr and "max=300s" in r.stderr
+
+
+def test_ack_without_reason_is_a_bad_line_and_does_not_suppress(tmp_path):
+    r = _run(tmp_path, [_open(3600 + 978), _close(3600, 978), _ack(3600, 978, reason=None)])
+    assert r.returncode == 1
+    assert "STAGE=kuma-stall-over-budget" in r.stderr and "bad_lines=1" in r.stderr
+
+
+def test_ack_does_not_hide_an_ongoing_stall(tmp_path):
+    r = _run(tmp_path, [_open(900), {"event": "ack", "at": _iso(-10),
+                                     "opened_at": _iso(-900), "reason": "x"}])
+    assert r.returncode == 1
+    assert "STAGE=kuma-stall-ongoing" in r.stderr
