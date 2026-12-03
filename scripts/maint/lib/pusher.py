@@ -192,16 +192,16 @@ def _flush_deferred(kuma_url: str) -> bool:
 
 # QFLX-129 status-page self-heal. Uptime Kuma is a provider-managed container
 # that nothing else restarts: after the unplanned host reboot of 2026-12-03 it
-# stayed down until an operator ran `app-uptimekuma restart` by hand, and every
-# push monitor was blind for 16 minutes. When Kuma has been unreachable for
-# _KUMA_HEAL_AFTER_S the pusher now runs that restart itself, in a thread so a
+# stayed down until an operator restarted it by hand, and every push monitor
+# was blind for 16 minutes. When Kuma has been unreachable for
+# _KUMA_HEAL_AFTER_S the pusher now runs the host policy's status-page restart
+# (lib/hostpolicy: the provider command lives there, not here), in a thread so a
 # slow provider command never delays probes, and at most once per
 # _KUMA_HEAL_COOLDOWN_S (a restart on a box still booting can fail; the next
 # attempt gets a calmer box). Set MANITOBA_KUMA_HEAL_AFTER=0 to switch it off.
 _KUMA_HEAL_AFTER_S = float(os.environ.get("MANITOBA_KUMA_HEAL_AFTER", "180"))
 _KUMA_HEAL_COOLDOWN_S = float(os.environ.get("MANITOBA_KUMA_HEAL_COOLDOWN", "300"))
 _KUMA_HEAL_TIMEOUT_S = float(os.environ.get("MANITOBA_KUMA_HEAL_TIMEOUT", "180"))
-_KUMA_HEAL_CMD = ("app-uptimekuma", "restart")
 
 
 class _KumaHeal:
@@ -237,13 +237,28 @@ def _kuma_reachability(results: Optional[dict]) -> Optional[bool]:
     return None
 
 
-def _run_kuma_restart() -> None:
+def _kuma_restart_argv() -> Optional[list]:
+    """The host policy's restart command, or None when there is none, the host
+    is inside its maintenance window, or the policy cannot be loaded."""
     try:
-        proc = subprocess.run(list(_KUMA_HEAL_CMD), capture_output=True, text=True,
-                              timeout=_KUMA_HEAL_TIMEOUT_S)
-        log.warning("kuma self-heal: %s exited %d", " ".join(_KUMA_HEAL_CMD), proc.returncode)
+        from lib import hostpolicy  # noqa: PLC0415 (lazy: optional at import)
+        policy = hostpolicy.load()
+        if not policy.may_operate(None):
+            return None
+        argv = policy.status_page_restart()
     except Exception as exc:
-        log.warning("kuma self-heal: %s failed: %s", " ".join(_KUMA_HEAL_CMD), exc)
+        log.warning("kuma self-heal: host policy unavailable: %s", exc)
+        return None
+    return list(argv) if argv else None
+
+
+def _run_kuma_restart(argv: list) -> None:
+    try:
+        proc = subprocess.run(argv, capture_output=True, text=True,
+                              timeout=_KUMA_HEAL_TIMEOUT_S)
+        log.warning("kuma self-heal: %s exited %d", " ".join(argv), proc.returncode)
+    except Exception as exc:
+        log.warning("kuma self-heal: %s failed: %s", " ".join(argv), exc)
 
 
 def _kuma_heal_tick(reachable: Optional[bool], *, now: Optional[float] = None) -> bool:
@@ -268,17 +283,17 @@ def _kuma_heal_tick(reachable: Optional[bool], *, now: Optional[float] = None) -
     if (_kuma_heal.last_attempt is not None
             and now - _kuma_heal.last_attempt < _KUMA_HEAL_COOLDOWN_S):
         return False
-    if shutil.which(_KUMA_HEAL_CMD[0]) is None:
-        _kuma_heal.last_attempt = now
-        log.warning("kuma self-heal: %s not on PATH; cannot restart Kuma", _KUMA_HEAL_CMD[0])
+    argv = _kuma_restart_argv()
+    if not argv or shutil.which(argv[0]) is None:
+        _kuma_heal.last_attempt = now      # re-check after the cooldown
+        log.warning("kuma self-heal: no usable status-page restart on this host right now")
         return False
     _kuma_heal.last_attempt = now
     _kuma_heal.attempts += 1
     log.warning("kuma self-heal: Kuma unreachable for %ds; running %s (attempt %d)",
-                round(now - _kuma_heal.down_since), " ".join(_KUMA_HEAL_CMD),
-                _kuma_heal.attempts)
-    _kuma_heal.thread = threading.Thread(target=_run_kuma_restart, name="kuma-self-heal",
-                                         daemon=True)
+                round(now - _kuma_heal.down_since), " ".join(argv), _kuma_heal.attempts)
+    _kuma_heal.thread = threading.Thread(target=_run_kuma_restart, args=(argv,),
+                                         name="kuma-self-heal", daemon=True)
     _kuma_heal.thread.start()
     return True
 

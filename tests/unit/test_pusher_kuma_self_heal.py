@@ -1,7 +1,7 @@
 """QFLX-129: the pusher restarts Uptime Kuma itself when it stays unreachable.
 
 After the unplanned host reboot of 2026-12-03 the status page stayed down until
-`app-uptimekuma restart` was run by hand; nothing else restarts that container.
+it was restarted by hand; nothing else restarts that provider container.
 """
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ def _clean(monkeypatch):
     pusher.reset_breaker()
     pusher.reset_kuma_heal()
     calls = []
-    monkeypatch.setattr(pusher, "_run_kuma_restart", lambda: calls.append(1))
+    monkeypatch.setattr(pusher, "_run_kuma_restart", lambda argv: calls.append(1))
+    monkeypatch.setattr(pusher, "_kuma_restart_argv", lambda: ["status-page-restart"])
     monkeypatch.setattr(pusher.shutil, "which", lambda name: "/usr/bin/" + name)
     monkeypatch.setattr(pusher, "_KUMA_HEAL_AFTER_S", 180.0)
     monkeypatch.setattr(pusher, "_KUMA_HEAL_COOLDOWN_S", 300.0)
@@ -92,9 +93,36 @@ def test_missing_provider_command_does_not_spawn(_clean, monkeypatch):
     assert _clean == []
 
 
+def test_no_policy_command_does_not_spawn(_clean, monkeypatch):
+    monkeypatch.setattr(pusher, "_kuma_restart_argv", lambda: None)
+    pusher._kuma_heal_tick(False, now=1000.0)
+    assert pusher._kuma_heal_tick(False, now=1180.0) is False
+    assert _clean == []
+
+
 def test_restart_failure_is_swallowed(monkeypatch):
     monkeypatch.undo()
     def boom(*a, **k):
         raise OSError("no such file")
     monkeypatch.setattr(pusher.subprocess, "run", boom)
-    pusher._run_kuma_restart()   # must not raise
+    pusher._run_kuma_restart(["nope"])   # must not raise
+
+
+def test_policy_gives_the_command_and_respects_the_window(monkeypatch):
+    monkeypatch.undo()
+    from lib import hostpolicy
+
+    class P:
+        def __init__(self, ok): self.ok = ok
+        def may_operate(self, now): return self.ok
+        def status_page_restart(self): return ["x", "restart"]
+
+    monkeypatch.setattr(hostpolicy, "load", lambda *a, **k: P(True))
+    assert pusher._kuma_restart_argv() == ["x", "restart"]
+    monkeypatch.setattr(hostpolicy, "load", lambda *a, **k: P(False))
+    assert pusher._kuma_restart_argv() is None
+
+    def broken(*a, **k):
+        raise RuntimeError("no profile")
+    monkeypatch.setattr(hostpolicy, "load", broken)
+    assert pusher._kuma_restart_argv() is None
