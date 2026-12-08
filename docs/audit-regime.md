@@ -59,7 +59,7 @@ class was newly enrolled. Both are attributable and both are logged.
 | `manifest/defect-classes.yaml` | The taxonomy. Per class: id, provenance, detector, boundary, status, waivers. |
 | `manifest/decommissioned.yaml` | Retired components and where their names may still legitimately appear. |
 | `manifest/jobs.yaml` | The timer ↔ dead-man ledger. Every timer declares a monitor or a written reason. |
-| `manifest/rea-noise-classes.yaml` | The REA noise policy, extracted from the gitignored ps1 so it lives in git even though the script does not. |
+| `manifest/rea-noise-classes.yaml` | The REA noise policy, extracted from the ps1 while that script was gitignored (tracked since 2026-09-27); it stays the single policy source. |
 | `scripts/maint/qflix-audit.py` | The runner. `--json` emits `{meta, coverage, findings, waived, audit_log, summary, report_digest}`. |
 | `scripts/maint/lib/audit/` | Detectors, engine, ledger validation, digest. Stdlib + pyyaml. Offline. |
 | `tests/unit/test_audit_regime.py` | **The meta-check — this is what audits the monitor.** |
@@ -93,7 +93,7 @@ message that names which.
 | C-10 | test-not-in-CI / subject-not-tracked | **enforced** | tracked test files ∪ their subjects ∪ declared CI jobs |
 | C-11 | hard-coded-maintenance-window | **enforced** | Monday-shaped weekday literals in tracked scripts; the window lives in `lib/hostpolicy*.py` |
 | C-12 | raw-host-literal-ratchet | **enforced** | raw `app-<x>` calls and the docker-gateway literal; shrink-only per-file allowlist `manifest/raw-host-allowlist.yaml` (gateway comes from the `net.app_host` secret) |
-| L-01…L-07 | live classes | **residual** | box state; `scripts/maint/qflix-audit-live.py` (Phase 5) |
+| L-01…L-09 | live classes | **residual** | box state; `scripts/maint/qflix-audit-live.py` (Phase 5) |
 
 `advisory` is not a synonym for *ignored*. An advisory class **enumerates
 exhaustively and reports**; its findings simply do not fail the build, because

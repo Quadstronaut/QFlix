@@ -321,6 +321,7 @@ declaration; `settle_days` = 2.
 | # | Condition (first match wins) | Verdict | Canary |
 |---|---|---|---|
 | 1 | `len(D) == 0` | `DORMANT` | green — nothing to prove |
+| 2a | any member of `E` is now `never_seen` **and** the gate has not already reduced that household to the floor | `DEAD` | **red** — a frozen share that may still hold access |
 | 2 | any `A` is YES | `PROVEN` | green |
 | 3 | `E` non-empty and **any** member of `E` is now `never_seen` | `DEAD` | **red** |
 | 4 | `B.supported` and `B.count > 0` and no declared holder appears in `B.entitled` | `MISMATCH` | **red** — a member may be paying under a different address |
@@ -329,15 +330,33 @@ declaration; `settle_days` = 2.
 | 7 | `B` unavailable (no scope / unreachable / unparseable) and `E` empty | `UNPROVEN_BLIND` | **red** — names the exact fix |
 | 8 | `B.supported` and `B.count == 0` and `E` empty | `UNPROVEN_EMPTY` | **red** |
 
-**Today's live state is row 7, `UNPROVEN_BLIND`, and that is correct.** The
-money path has never demonstrated a success (0 accounts ever entitled) and
-the bulk cross-check answers `403 {"error": "this key lacks the 'bulk'
-scope"}`. It clears the moment the operator grants the scope (row 5/2/6
-follow) or the first real `YES` lands (row 2).
+**What `B` is.** `GET /v1/entitlements` returns one page,
+`{count, limit, offset, members: [{email, entitled, stale, ...}]}`, where
+`count` is the rows on *that page* (former and declined patrons included).
+`EntitlementClient.bulk()` walks every page and builds `B.entitled` from each
+row's own `entitled` flag; `B.count` is the number of distinct entitled
+addresses, never the server's page `count`. Any page in another shape grades
+`B` as unparseable (row 7), never as an empty projection (row 8).
 
-Rows 3 and 4 are deliberately strict: row 3 fires on **any** forgotten
-ever-entitled account, not only when every one is lost at once, because with
-a small number of payers one silent loss is still money lost in silence. Row
+**The 'bulk' scope is granted** (live `200`, observed 2026-11-11), so row 7 no
+longer fires for want of a scope: it now means the cross-check is down or
+the body changed shape. Before QFLX-119 the client misread that `200` body as
+empty, so row 4 could never fire and row 5 greened on *any* non-empty page;
+a verdict recorded before the fix shipped is not evidence. If the key ever
+loses the scope again, `403 {"error": "this key lacks the 'bulk' scope"}`
+grades `no-scope` and row 7 names the fix.
+
+Rows 2a, 3 and 4 are deliberately strict: a forgotten ever-entitled account
+is caught even when it is the only one lost, because with a small number of
+payers one silent loss is still money lost in silence. Row 2a is what makes
+that true while **another payer still reads YES** (QFLX-126): before it, row 2
+returned `PROVEN` first and row 3 could only fire when nobody at all read
+entitled, so a frozen share kept its access unpaged. Row 2a excludes a
+household the gate already reduced to the floor (`last_action = expired` on
+every ever-entitled account): that freeze holds only the floor, and paging it
+would be a permanent red. Such a household is a stale roster entry; clear its
+`billing.rail` or mark it exempt. Row 3 still covers it when no payer reads
+YES. Row
 4 is the highest-value alert in the system once it can fire at all — it
 means the service knows of a paying account that matches nobody's declared
 billing address, i.e. someone is paying under an address the roster does not

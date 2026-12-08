@@ -191,7 +191,7 @@ STANDALONE_SELF_PUSH_MONITORS = {
     # missing. It also carries the only report of items with bad art and NO
     # agent alternative, which nothing automated can ever clear.
     "QFlix Poster Janitor": "qflix-poster-janitor",
-    # The LIVE half of the audit regime (L-01..L-07). The offline detectors
+    # The LIVE half of the audit regime (L-01..L-09). The offline detectors
     # above audit SOURCE; this audits what is actually RUNNING -- staged units
     # vs what systemd loaded, the live Kuma monitor set, persisted push tokens,
     # secret modes, quota. Registered here or `kuma audit` calls it orphan drift.
@@ -312,6 +312,20 @@ def audit_monitors(manifest, *, kuma_url: str | None = None,
 
     Read-only: uses Kuma's /metrics endpoint with the API key in
     secrets/uptimekuma.key. No socket.io login needed."""
+    manifest_monitors = expected_monitor_names(manifest)
+
+    # Prefer Kuma's SQLite DB for the authoritative EXISTENCE check (active
+    # monitors), because /metrics omits daily self-pushers between their
+    # once-a-day beats (see _live_monitors_from_db). Fall back to /metrics only
+    # when the DB isn't local — e.g. the audit is run from the workstation.
+    return _audit_against(manifest, manifest_monitors, kuma_url, api_key, timeout_s)
+
+
+def expected_monitor_names(manifest) -> set:
+    """Every monitor this system owns: manifest apps + canaries, the two
+    daemon monitors, and the standalone self-pushers. Shared by the drift
+    audit and the webhook's weekly roll-up filter (QFLX-123), so the two can
+    never disagree about what is "ours"."""
     manifest_monitors = {a.kuma_monitor for a in manifest.apps() if a.kuma_monitor}
     # Include canary monitors in drift audit
     try:
@@ -332,11 +346,10 @@ def audit_monitors(manifest, *, kuma_url: str | None = None,
     # single registration point that keeps `kuma audit` from flagging these
     # self-pushers as orphan drift.
     manifest_monitors.update(STANDALONE_SELF_PUSH_MONITORS)
+    return manifest_monitors
 
-    # Prefer Kuma's SQLite DB for the authoritative EXISTENCE check (active
-    # monitors), because /metrics omits daily self-pushers between their
-    # once-a-day beats (see _live_monitors_from_db). Fall back to /metrics only
-    # when the DB isn't local — e.g. the audit is run from the workstation.
+
+def _audit_against(manifest, manifest_monitors, kuma_url, api_key, timeout_s) -> dict:
     live_monitors = _live_monitors_from_db()
     if live_monitors is None:
         if kuma_url is None:
@@ -398,6 +411,46 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+def _record_unpaged_edge(manifest, monitor_name: str, status, body: dict) -> None:
+    """QFLX-123 weekly roll-up: a DOWN/UP edge on a monitor that does NOT carry
+    the Discord channel is a notification nobody saw. Record it.
+
+    The auto-heal webhook (channel 2) is attached to every monitor, but in
+    practice this never runs: Kuma lives in a container that cannot reach this
+    daemon, and the webhook has never received a POST (auto-heal runs from the
+    pusher). The weekly REA summary therefore reads suppressed DOWN edges
+    straight from kuma.db; this path stays as the in-process recorder should
+    delivery ever start, and the REA merge dedups the two by monitor name. Membership is
+    read from the manifest the daemon loaded (the same `paging:` block the
+    bootstrap wires channel 1 from; L-09 asserts the two agree). PENDING
+    (status 2) is skipped - Kuma does not notify on it. Never raises: the
+    webhook's real job is recovery."""
+    try:
+        if status not in (0, 1):
+            return
+        from lib import paging  # noqa: PLC0415
+        if manifest is not None and hasattr(manifest, "paging_monitors"):
+            members = manifest.paging_monitors()
+        else:
+            members = paging.paging_monitors() or {}
+        if monitor_name in members:
+            return  # Kuma paged Discord for this one itself
+        # Only monitors this system owns. The 240 install smoke POSTs a fake
+        # "InstallSmokeNonExistent" DOWN to prove the receiver answers; before
+        # this filter every install added a phantom event to the weekly count
+        # (first deploy, 2026-11-11). An undeclared real monitor is orphan
+        # drift - `kuma audit` / L-03's finding, not a weekly event.
+        if manifest is not None and hasattr(manifest, "apps"):
+            if monitor_name not in expected_monitor_names(manifest):
+                return
+        hb = body.get("heartbeat") if isinstance(body.get("heartbeat"), dict) else {}
+        paging.record_weekly("kuma", monitor_name, "down" if status == 0 else "up",
+                             hb.get("msg") or body.get("msg") or "")
+    except Exception as exc:  # noqa: BLE001
+        sys.stderr.write(f"[{_utc_now_iso()}] weekly record failed for "
+                         f"'{monitor_name}': {exc!r}\n")
+
+
 class KumaWebhookHandler(http.server.BaseHTTPRequestHandler):
     """HTTP handler for Kuma webhook payloads.
 
@@ -453,6 +506,8 @@ class KumaWebhookHandler(http.server.BaseHTTPRequestHandler):
         manifest = self.__class__.manifest
         state_dir = self.__class__.state_dir
         state_path = state_dir / "state.json"
+
+        _record_unpaged_edge(manifest, monitor_name, status, body)
 
         app_name = manifest.resolve_kuma_monitor(monitor_name) if manifest else None
         canary_name = (

@@ -235,6 +235,44 @@ def test_rules_match_their_canonical_log_lines(ledgers):
         ("plex-aresample-timestamp-compensation",
          "[Parsed_aresample_0 @ 0x7f2319b85640] [SWR @ 0x7f2311cae600] Failed "
          "to compensate for timestamp delta of 987.157000"),
+        # QFLX-99. Paged 2026-11-02; verbatim (path as Sonarr redacts it).
+        ("arr-import-excluded-payload-missing",
+         "2026-11-02 10:14:00.2|Error|DownloadedEpisodesImportService|Import "
+         "failed, path does not exist or is not accessible by Sonarr: "
+         "/home/(removed)/downloads/qbittorrent/tv-sonarr/Dexter Resurrection "
+         "S02E02 Young Blood 1080p WEB H264 - FLUX.iso. Ensure the path exists "
+         "and the user running Sonarr has the correct permissions to access "
+         "this file/folder"),
+        # QFLX-100. Paged 2026-11-04 18:09; the excerpt as the model rendered it.
+        ("plex-binary-http-probe",
+         "ERROR - Error parsing HTTP request: ???+???d[g9|Vu???v???    <??r:"),
+        # ...and with the raw bytes still in it (collector-side shape).
+        ("plex-binary-http-probe",
+         "Nov 03, 2026 12:48:24.560 [139952965229368] ERROR - Error parsing "
+         "HTTP request: \x8b\x1fP\xe2\x91T"),
+        # QFLX-109. Paged 2026-11-08 06:06 as plex:file-size-error.
+        ("plex-scan-file-size-enoent",
+         "Couldn't get size of file \"/home/user/media/TV Shows/Law & Order/"
+         "Season 5/Law & Order - S05E04 - Family Values WEBDL-1080p.mkv\": "
+         "boost::filesystem::file_size: No such file or directory [system:2]"),
+        # ...as a model may paraphrase it.
+        ("plex-scan-file-size-enoent",
+         "ERROR - Could not get size of file \"/x.mkv\": No such file or "
+         "directory"),
+        # QFLX-110. Paged 2026-11-09 14:08 UTC as plex:scanner-missing-file.
+        ("plex-season-skip-file-size-enoent",
+         "Exception caught determining whether we could skip 'Law & Order/"
+         "Season 5' ~ boost::filesystem::file_size: No such file or "
+         "directory"),
+        # QFLX-110. Paged 2026-11-09 15:08 UTC: an empty fake's release folder.
+        ("arr-import-path-missing",
+         "2026-11-09 16:15:00.2|Error|DownloadedEpisodesImportService|Import "
+         "failed, path does not exist or is not accessible by Sonarr: "
+         "/home/(removed)/downloads/qbittorrent/tv-sonarr/Dexter Resurrection "
+         "S02E03 Live Free and Die 1080p WEB H264-CAKES"),
+        ("arr-import-path-missing",
+         "Import failed, path does not exist or is not accessible by Radarr: "
+         "/home/(removed)/downloads/qbittorrent/radarr/Movie 2026 1080p"),
     ]
     for cid, hay in cases:
         assert re.search(by_id[cid], hay), cid + " no longer matches its log line"
@@ -401,7 +439,31 @@ def test_new_rules_do_not_eat_real_faults(ledgers):
              "'Show/Season 1' ~ database disk image is malformed"),
             ("plex-aresample-timestamp-compensation",
              "[Parsed_aresample_0 @ 0x7f2319b85640] Failed to initialize "
-             "filter")):
+             "filter"),
+            # A real media file the *arr cannot reach is a genuine import break.
+            ("arr-import-excluded-payload-missing",
+             "Import failed, path does not exist or is not accessible by "
+             "Sonarr: /home/(removed)/downloads/qbittorrent/tv-sonarr/Show "
+             "S01E01 1080p WEB H264-GRP.mkv. Ensure the path exists"),
+            ("arr-import-excluded-payload-missing",
+             "Import failed, path does not exist or is not accessible by "
+             "Radarr: /home/(removed)/downloads/qbittorrent/radarr/Movie.2026"
+             ".iso.release/. Ensure the path exists"),
+            # A readable malformed request is a real client bug, not a probe.
+            ("plex-binary-http-probe",
+             "ERROR - Error parsing HTTP request: GET /library/sections "
+             "HTTP/1.1 invalid header line"),
+            # A size failure with any other cause is a real access fault.
+            ("plex-scan-file-size-enoent",
+             "Couldn't get size of file \"/home/user/media/x.mkv\": "
+             "boost::filesystem::file_size: Permission denied [system:13]"),
+            # A season-skip failure with any other cause still pages.
+            ("plex-season-skip-file-size-enoent",
+             "Exception caught determining whether we could skip 'Show/"
+             "Season 1' ~ boost::filesystem::file_size: Permission denied"),
+            ("plex-season-skip-file-size-enoent",
+             "Exception caught determining whether we could skip 'Show/"
+             "Season 1' ~ database disk image is malformed")):
         assert not re.search(by[cid], still_pages), (
             cid + " must not suppress an uncensused neighbour: " + still_pages)
 

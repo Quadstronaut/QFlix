@@ -493,6 +493,15 @@ def build_ffmpeg_cmd(src: str, dst: str, plan: dict, streams: list | None = None
     return cmd
 
 
+def countable_streams(streams: list) -> int:
+    """Stream count for the preservation check, EXCLUDING codec_type "data".
+    The mp4 muxer silently drops/merges unmappable data streams (bin_data
+    tmcd/timecode tracks): Verity (2026) had 42 streams in, 41 out, so the
+    count gate failed every night and the unit went red (2026-11-04). Real
+    video/audio/subtitle/attachment streams must still match exactly."""
+    return sum(1 for s in streams if s.get("codec_type") != "data")
+
+
 def verify_fixed(streams: list, expect_stream_count: int,
                   kind: str = "dual_default") -> bool:
     """Post-remux check: stream count preserved AND exactly one default
@@ -511,7 +520,7 @@ def verify_fixed(streams: list, expect_stream_count: int,
       - foreign_default: the sole default is tagged eng/en.
     `kind` defaults to "dual_default" for backward compatibility with
     existing callers/tests that predate the foreign_default class."""
-    if len(streams) != expect_stream_count:
+    if countable_streams(streams) != expect_stream_count:
         return False
     audio = [s for s in streams if s.get("codec_type") == "audio"]
     defaults = [s for s in audio if (s.get("disposition") or {}).get("default")]
@@ -598,6 +607,36 @@ class TmpVanishedError(RuntimeError):
     clean run is no longer evidence that this retry still works."""
 
 
+class SourceChangedError(RuntimeError):
+    """The file at `path` is no longer the file this remux was made from."""
+
+
+def assert_source_unchanged(path: Path, st) -> None:
+    """Re-stat `path` and raise SourceChangedError unless it is still the
+    exact file that was stat'ed before ffmpeg started (QFLX-126).
+
+    The remux reads the file, runs ffmpeg for up to an hour, then
+    os.replace()s the result over the path. Nothing used to check that the
+    path still held the bytes that were read. In that window:
+      - the reaper deletes the episode file (its timer starts while this job
+        can still be running): the replace recreated it from the OLD bytes,
+        so a reaped file came back for Sonarr to re-import;
+      - Tdarr swaps a new encode in at the same path, or an *arr upgrade
+        lands there: the replace overwrote the NEWER file with a remux of the
+        old one, and logged FIXED.
+    Both reproduced against the real fix_file on 2026-11-24. Inode, size and
+    mtime_ns together: a same-path swap is a new inode even when size and
+    mtime happen to match, and an in-place rewrite moves size or mtime."""
+    try:
+        now = path.stat()
+    except FileNotFoundError:
+        raise SourceChangedError("source vanished during remux, not recreating it: "
+                                 + str(path))
+    if (now.st_ino, now.st_size, now.st_mtime_ns) != (st.st_ino, st.st_size, st.st_mtime_ns):
+        raise SourceChangedError("source changed during remux, not overwriting it: "
+                                 + str(path))
+
+
 def fix_file(path: Path, plan: dict) -> bool:
     """Remux `path` in place per plan. Raises on any failure; never leaves a
     partial temp behind. A temp that vanishes before verify (external scanner
@@ -649,7 +688,7 @@ def _remux_once(path: Path, tmp: Path, plan: dict, st) -> bool:
     either way; probing first is what lets the command carry the flags."""
     try:
         src_streams = ffprobe_streams(str(path))
-        src_count = len(src_streams)
+        src_count = countable_streams(src_streams)
         proc = subprocess.run(build_ffmpeg_cmd(str(path), str(tmp), plan, src_streams),
                               capture_output=True, text=True, timeout=3600)
         if proc.returncode != 0:
@@ -664,6 +703,7 @@ def _remux_once(path: Path, tmp: Path, plan: dict, st) -> bool:
             raise                       # real probe failure — not retryable
         if not verify_fixed(tmp_streams, src_count, plan.get("kind", "dual_default")):
             raise RuntimeError("post-remux verification failed")
+        assert_source_unchanged(path, st)     # the temp is removed by `finally`
         try:
             os.utime(tmp, (st.st_atime, st.st_mtime))   # keep *arr/Plex mtime view
             os.replace(tmp, path)                       # atomic; safe for readers
@@ -724,6 +764,11 @@ def run(*, roots: list, execute: bool, max_items: int) -> dict:
                     log("hardlink detached by remux (seed copy keeps its own bytes): " + str(p))
                 fixed.append(str(p))
                 log("FIXED " + str(p))
+            except SourceChangedError as exc:
+                # Not a failure and not a fix: someone else changed or removed
+                # the file while we worked. The next run re-evaluates it.
+                skipped.append({"file": str(p), "reason": "source changed during remux"})
+                log("SKIPPED " + str(exc))
             except Exception as exc:
                 failures.append({"file": str(p), "error": str(exc)[:200]})
                 warn("fix failed for " + str(p) + ": " + str(exc)[:200])

@@ -74,6 +74,22 @@ the shared_server id (plexapi 4.18.1 `updateFriend`, FRIENDUPDATE):
 Only the query args named are changed; the library set, camera upload and
 channel flags are left as they are.
 
+PENDING FRIENDSHIP (QFLX-128, 2026-12-02). plex.tv now lets a person ACCEPT a
+server share while the friend request that came with it is still pending. For
+that person `/api/v2/sharings/<userID>` answers 404 on PUT (there is no
+friendship to update yet), every run, so the gate failed every 15 minutes for
+five days over one new member. On a 404 set_allow_sync() falls back to the
+share's own record, which is what Plex Web writes:
+
+  GET  /api/v2/shared_servers/<sharedServerID>          (JSON)
+  POST /api/v2/shared_servers/<sharedServerID>
+       {"machineIdentifier", "librarySectionIds", "settings"}
+
+The POST replaces the library set too, so it is sent back EXACTLY as just read,
+and the write is refused when that read is empty, is for another server, or is
+not an accepted live share: an empty librarySectionIds would unshare the server
+(see set_sections).
+
 ACCESS TOKENS
 -------------
 Each SharedServer carries an `accessToken` that grants access to this server as
@@ -102,6 +118,8 @@ CLIENT_ID = "qflix-entitlement-gate"
 class PlexShareError(Exception):
     """Any failure to read or write shares. Always fatal to the run.
 
+    `http_status` is the plex.tv status code when there was one, else None.
+
     Unlike the entitlement client -- which degrades to UNKNOWN so one
     unreachable service cannot stall every household -- a Plex failure raises.
     The difference is that an entitlement UNKNOWN has a safe interpretation
@@ -109,6 +127,10 @@ class PlexShareError(Exception):
     none: a share that failed to parse is indistinguishable from a share that
     does not exist, and "does not exist" is what this system would act on.
     """
+
+    def __init__(self, message: str, http_status: Optional[int] = None):
+        super().__init__(message)
+        self.http_status = http_status
 
 
 @dataclass(frozen=True)
@@ -265,12 +287,13 @@ class PlexShareClient:
     # -- transport ----------------------------------------------------------
 
     def _request(self, method: str, path: str, body: Optional[dict] = None,
-                 query: Optional[Dict[str, str]] = None) -> str:
+                 query: Optional[Dict[str, str]] = None,
+                 accept: str = "application/xml") -> str:
         q = dict(query or {})
         q["X-Plex-Token"] = self.token
         url = "%s%s?%s" % (self.base_url, path, urllib.parse.urlencode(q))
         data = None
-        headers = {"Accept": "application/xml", "User-Agent": UA,
+        headers = {"Accept": accept, "User-Agent": UA,
                    "X-Plex-Client-Identifier": CLIENT_ID,
                    "X-Plex-Product": CLIENT_ID}
         if body is not None:
@@ -283,7 +306,8 @@ class PlexShareClient:
         except urllib.error.HTTPError as e:
             # The URL carries the owner token. Never let it into an exception
             # string that ends up in a log, a Discord message, or journald.
-            raise PlexShareError("%s %s -> HTTP %s" % (method, path, e.code))
+            raise PlexShareError("%s %s -> HTTP %s" % (method, path, e.code),
+                                 http_status=e.code)
         except Exception as e:
             raise PlexShareError("%s %s -> %s: %s" % (method, path, type(e).__name__, e))
 
@@ -310,8 +334,53 @@ class PlexShareClient:
                 "refusing to set allowSync on shared_server %s: no plex.tv user "
                 "id (a pending invite by email has none to address)"
                 % share.shared_server_id)
-        self._request("PUT", "/api/v2/sharings/%d" % share.user_id,
-                      query={"allowSync": "1" if allow else "0"})
+        try:
+            self._request("PUT", "/api/v2/sharings/%d" % share.user_id,
+                          query={"allowSync": "1" if allow else "0"})
+        except PlexShareError as e:
+            if e.http_status != 404:
+                raise
+            # Share accepted, friendship still pending: see the module
+            # docstring's PENDING FRIENDSHIP note.
+            self._set_allow_sync_on_share(share, allow)
+
+    def _set_allow_sync_on_share(self, share: Share, allow: bool) -> None:
+        """Write allowSync through the share's own v2 record.
+
+        The POST carries the library set, so every refusal below guards the
+        same thing: never send a library list this call did not just read from
+        a live, accepted share on THIS server.
+        """
+        path = "/api/v2/shared_servers/%d" % share.shared_server_id
+        try:
+            cur = json.loads(self._request("GET", path, accept="application/json"))
+        except ValueError as e:
+            raise PlexShareError("GET %s -> not JSON: %s" % (path, e))
+        if not isinstance(cur, dict):
+            raise PlexShareError("GET %s -> unexpected shape" % path)
+        if cur.get("machineIdentifier") != self.machine_id:
+            raise PlexShareError(
+                "refusing allowSync fallback on shared_server %s: it belongs "
+                "to another server" % share.shared_server_id)
+        if not cur.get("accepted") or cur.get("deletedAt") or cur.get("leftAt"):
+            raise PlexShareError(
+                "refusing allowSync fallback on shared_server %s: not an "
+                "accepted live share" % share.shared_server_id)
+        try:
+            ids = sorted({int(lib["id"]) for lib in (cur.get("libraries") or [])})
+        except (KeyError, TypeError, ValueError):
+            ids = []
+        if not ids:
+            raise PlexShareError(
+                "refusing allowSync fallback on shared_server %s: plex.tv "
+                "reported no libraries, and writing an empty list would "
+                "unshare the server" % share.shared_server_id)
+        settings = dict(cur.get("sharingSettings") or {})
+        settings["allowSync"] = bool(allow)
+        self._request("POST", path, accept="application/json",
+                      body={"machineIdentifier": self.machine_id,
+                            "librarySectionIds": ids,
+                            "settings": settings})
 
 
     def set_sections(self, share: Share, section_ids: Sequence[int]) -> None:

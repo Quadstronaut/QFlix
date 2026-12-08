@@ -207,6 +207,7 @@ def test_ultra_policy_answers(secrets, monkeypatch):
     assert ultra.docker_gateway() == "172.17.0.1"
     assert ultra.windows() == [(0, 11, 15)]
     assert ultra.proxy_reload()
+    assert ultra.status_page_restart() and ultra.status_page_restart()[-1] == "restart"
     assert "app-upgrade-all" in ultra.upgrade_sweeps()
 
 
@@ -218,6 +219,7 @@ def test_generic_policy_has_no_ultra_knowledge(secrets):
     assert gen.docker_gateway() is None
     assert gen.gate_probe() is None
     assert gen.proxy_reload() is None
+    assert gen.status_page_restart() is None
     assert gen.upgrade_sweeps() == ["native"]
     assert gen.windows() == []
 

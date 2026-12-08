@@ -57,6 +57,9 @@ class UltraPolicy(_base().HostPolicy):
     def proxy_reload(self) -> Optional[List[str]]:
         return ["app-nginx", "reload"]
 
+    def status_page_restart(self) -> Optional[List[str]]:
+        return ["app-uptimekuma", "restart"]    # provider container, never converted
+
     def quota(self) -> str:
         return "scripts/canaries/quota.sh"      # wraps `quota -p`
 

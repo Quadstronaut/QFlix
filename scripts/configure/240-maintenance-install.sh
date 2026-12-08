@@ -59,7 +59,7 @@ fi
 if secret_exists python-plexapi.version; then
   migrate_pin PYTHON_PLEXAPI_VERSION "$(secret_read python-plexapi.version)"
 fi
-# tdarr version pinned per spec §4.3 (GLIBC 2.34 ceiling at 2.17.01)
+# tdarr version pinned per spec §4.3 (auth-gate ceiling at 2.17.01; see versions.env)
 migrate_pin TDARR_VERSION "2.17.01"
 
 # ── Step 4: deploy code + manifest to seedbox ──────────────────────────────
@@ -80,6 +80,7 @@ sshm 'mkdir -p ~/scripts/maint/lib ~/scripts/maint/systemd ~/scripts/ops ~/.opt/
     scripts/maint/lib/manifest.py \
     scripts/maint/lib/state.py \
     scripts/maint/lib/notify.py \
+    scripts/maint/lib/paging.py \
     scripts/maint/lib/health.py \
     scripts/maint/lib/lifecycle.py \
     scripts/maint/lib/recovery.py \
@@ -105,6 +106,7 @@ sshm 'mkdir -p ~/scripts/maint/lib ~/scripts/maint/systemd ~/scripts/ops ~/.opt/
     scripts/maint/lib/plexshare.py \
     scripts/maint/lib/seerrusers.py \
     scripts/maint/lib/members.py \
+    scripts/maint/lib/mail_members.py \
     scripts/maint/lib/payer_oracle.py \
     scripts/maint/lib/oracle_state.py \
     scripts/maint/lib/regrab_ledger.py \
@@ -208,6 +210,7 @@ sshm 'mkdir -p ~/scripts/maint/lib ~/scripts/maint/systemd ~/scripts/ops ~/.opt/
     scripts/mcp/collect.py \
     scripts/mcp/missing.py \
     scripts/mcp/unstick.py \
+    scripts/mcp/app_status.py \
     scripts/mcp/lib/arr_client.py \
     scripts/mcp/lib/maint_state.py \
     scripts/mcp/lib/qbit_client.py \
@@ -228,6 +231,8 @@ sshm 'mkdir -p ~/scripts/maint/lib ~/scripts/maint/systemd ~/scripts/ops ~/.opt/
     scripts/maint/systemd/manitoba-maint-canary-bazarr-ingest.timer \
     scripts/maint/systemd/manitoba-maint-canary-tdarr-throttle-integrity.service \
     scripts/maint/systemd/manitoba-maint-canary-tdarr-throttle-integrity.timer \
+    scripts/maint/systemd/manitoba-maint-canary-tdarr-loopback-bind.service \
+    scripts/maint/systemd/manitoba-maint-canary-tdarr-loopback-bind.timer \
     scripts/maint/systemd/manitoba-maint-canary-tdarr-transcode-error.service \
     scripts/maint/systemd/manitoba-maint-canary-tdarr-transcode-error.timer \
     scripts/maint/systemd/manitoba-maint-canary-tdarr-transcode-stall.service \
@@ -238,6 +243,8 @@ sshm 'mkdir -p ~/scripts/maint/lib ~/scripts/maint/systemd ~/scripts/ops ~/.opt/
     scripts/maint/systemd/manitoba-maint-canary-seerr-arr-parity.timer \
     scripts/maint/systemd/manitoba-maint-canary-seerr-commit-tag.service \
     scripts/maint/systemd/manitoba-maint-canary-seerr-commit-tag.timer \
+    scripts/maint/systemd/manitoba-maint-canary-kuma-push-stall.service \
+    scripts/maint/systemd/manitoba-maint-canary-kuma-push-stall.timer \
     scripts/maint/systemd/manitoba-maint-canary-stream-cap-liveness.service \
     scripts/maint/systemd/manitoba-maint-canary-stream-cap-liveness.timer \
     scripts/maint/systemd/manitoba-maint-canary-cron-liveness.service \
@@ -292,11 +299,13 @@ sshm 'mkdir -p ~/scripts/maint/lib ~/scripts/maint/systemd ~/scripts/ops ~/.opt/
     scripts/canaries/sab-stall.sh \
     scripts/canaries/bazarr-ingest.sh \
     scripts/canaries/tdarr-throttle-integrity.sh \
+    scripts/canaries/tdarr-loopback-bind.sh \
     scripts/canaries/tdarr-transcode-error.sh \
     scripts/canaries/tdarr-transcode-stall.sh \
     scripts/canaries/arr-plex-parity.sh \
     scripts/canaries/seerr-arr-parity.sh \
     scripts/canaries/seerr-commit-tag.sh \
+    scripts/canaries/kuma-push-stall.sh \
     scripts/canaries/stream-cap-liveness.sh \
     scripts/canaries/cron-liveness.sh \
     scripts/canaries/entitlement-service.sh \
@@ -315,6 +324,7 @@ sshm 'mkdir -p ~/scripts/maint/lib ~/scripts/maint/systemd ~/scripts/ops ~/.opt/
     scripts/maint/native_sanitize.py \
     scripts/configure/55-kometa-install.sh \
     scripts/configure/59b-plex-welcome-library.py \
+    scripts/configure/50a-tdarr-server-loopback.py \
     scripts/configure/240-maintenance-install.sh \
     scripts/configure/300-native-unpackerr-install.sh \
     scripts/configure/305-native-sonarr2-install.sh \
@@ -331,6 +341,7 @@ sshm 'mkdir -p ~/scripts/maint/lib ~/scripts/maint/systemd ~/scripts/ops ~/.opt/
     scripts/configure/310-native-qbittorrent-install.sh \
     scripts/configure/311-native-seerr-install.sh \
     scripts/data/seerr-listen.cjs \
+    scripts/data/seerr-sqlite-sync.cjs \
     manifest/apps.yaml \
     manifest/jobs.yaml \
     manifest/rea-noise-classes.yaml \
@@ -482,12 +493,18 @@ mkdir -p ~/scripts/mcp/lib
 cp -f "$STG"/scripts/mcp/collect.py ~/scripts/mcp/collect.py
 cp -f "$STG"/scripts/mcp/missing.py ~/scripts/mcp/missing.py
 cp -f "$STG"/scripts/mcp/unstick.py ~/scripts/mcp/unstick.py
+# QFLX-126: app_status.py used to reach the box only through
+# 74-heartbeat-status-install.sh, so a fix to it (the per-member top5 section
+# going opt-in) never rode a normal deploy. The legacy Heartbeat key's forced
+# command runs whatever copy is here.
+cp -f "$STG"/scripts/mcp/app_status.py ~/scripts/mcp/app_status.py
 cp -f "$STG"/scripts/mcp/lib/arr_client.py ~/scripts/mcp/lib/arr_client.py
 cp -f "$STG"/scripts/mcp/lib/maint_state.py ~/scripts/mcp/lib/maint_state.py
 cp -f "$STG"/scripts/mcp/lib/qbit_client.py ~/scripts/mcp/lib/qbit_client.py
 cp -f "$STG"/scripts/mcp/lib/sab_client.py ~/scripts/mcp/lib/sab_client.py
 chmod 755 ~/scripts/mcp/logs.py ~/scripts/mcp/collect.py ~/scripts/mcp/missing.py \
-          ~/scripts/mcp/unstick.py ~/scripts/mcp/lib/arr_client.py \
+          ~/scripts/mcp/unstick.py ~/scripts/mcp/app_status.py \
+          ~/scripts/mcp/lib/arr_client.py \
           ~/scripts/mcp/lib/maint_state.py ~/scripts/mcp/lib/qbit_client.py \
           ~/scripts/mcp/lib/sab_client.py
 # QFLX-63: nightly Plex/Seerr -> Listmonk subscriber reconcile, run from cron
@@ -553,6 +570,10 @@ cp -f   "$STG"/scripts/configure/55-kometa-install.sh ~/scripts/configure/55-kom
 # plexapi venv (its docstring + the entitlement runbook). A box-run script is
 # shipped, not hand-copied, or deploy-drift reads it as deploy-unshipped (QFLX-52).
 cp -f   "$STG"/scripts/configure/59b-plex-welcome-library.py ~/scripts/configure/59b-plex-welcome-library.py
+# QFLX-96: the tdarr-server zip_swap post step (manifest/apps.yaml) runs this
+# ON THE BOX after every unzip. Without it resident, a lifecycle upgrade or
+# rollback restores the vendor files and restarts Tdarr onto the wildcard.
+cp -f   "$STG"/scripts/configure/50a-tdarr-server-loopback.py ~/scripts/configure/50a-tdarr-server-loopback.py
 # THIS SCRIPT, copied to the box on purpose. It is workstation-side and nothing
 # on the box ever runs it -- but a copy has been resident under ~/scripts since
 # some past manual scp, and deploy-drift.sh walks EVERY *.sh under ~/scripts and
@@ -616,13 +637,15 @@ cp -f   "$STG"/scripts/configure/309-native-tautulli-install.sh ~/scripts/config
 chmod +x ~/scripts/configure/309-native-tautulli-install.sh
 cp -f   "$STG"/scripts/configure/310-native-qbittorrent-install.sh ~/scripts/configure/310-native-qbittorrent-install.sh
 chmod +x ~/scripts/configure/310-native-qbittorrent-install.sh
-# QFLX-36 (A12 seerr): same shape, plus the --require preload that reproduces
-# the recorded listen set (the installer copies it into ~/.apps/seerr/native/).
-# Inert without --execute.
+# QFLX-36 (A12 seerr): same shape, plus the --require preloads: the listen set
+# (QFLX-36) and PRAGMA synchronous=NORMAL (QFLX-111). The installer copies them
+# into ~/.apps/seerr/native/ (--install, or --refresh-preload on the live unit);
+# deploying here changes nothing that runs. Inert without --execute.
 cp -f   "$STG"/scripts/configure/311-native-seerr-install.sh ~/scripts/configure/311-native-seerr-install.sh
 chmod +x ~/scripts/configure/311-native-seerr-install.sh
 mkdir -p ~/scripts/data
 cp -f   "$STG"/scripts/data/seerr-listen.cjs ~/scripts/data/seerr-listen.cjs
+cp -f   "$STG"/scripts/data/seerr-sqlite-sync.cjs ~/scripts/data/seerr-sqlite-sync.cjs
 cp -f   "$STG"/manifest/apps.yaml                 ~/.opt/maint/apps.yaml
 # QFLX-29 (A5 radarr2): the proof sanitizes its VACUUM INTO copy with
 # native_sanitize.py, so it is deployed beside the installer (~/scripts/maint).
@@ -883,6 +906,8 @@ for unit in \
     manitoba-maint-canary-bazarr-ingest.timer \
     manitoba-maint-canary-tdarr-throttle-integrity.service \
     manitoba-maint-canary-tdarr-throttle-integrity.timer \
+    manitoba-maint-canary-tdarr-loopback-bind.service \
+    manitoba-maint-canary-tdarr-loopback-bind.timer \
     manitoba-maint-canary-tdarr-transcode-error.service \
     manitoba-maint-canary-tdarr-transcode-error.timer \
     manitoba-maint-canary-tdarr-transcode-stall.service \
@@ -893,6 +918,8 @@ for unit in \
     manitoba-maint-canary-seerr-arr-parity.timer \
     manitoba-maint-canary-seerr-commit-tag.service \
     manitoba-maint-canary-seerr-commit-tag.timer \
+    manitoba-maint-canary-kuma-push-stall.service \
+    manitoba-maint-canary-kuma-push-stall.timer \
     manitoba-maint-canary-stream-cap-liveness.service \
     manitoba-maint-canary-stream-cap-liveness.timer \
     manitoba-maint-canary-cron-liveness.service \
@@ -1226,6 +1253,7 @@ systemctl --user enable --now manitoba-maint-canary-bazarr-ingest.timer
 # streaming peak with every monitor green. Asserts the node is INACTIVE during
 # the window; first hour is grace. Detect-only.
 systemctl --user enable --now manitoba-maint-canary-tdarr-throttle-integrity.timer
+systemctl --user enable --now manitoba-maint-canary-tdarr-loopback-bind.timer
 systemctl --user enable --now manitoba-maint-canary-tdarr-transcode-error.timer
 systemctl --user enable --now manitoba-maint-canary-tdarr-transcode-stall.timer
 systemctl --user enable --now manitoba-maint-canary-arr-plex-parity.timer
@@ -1244,6 +1272,7 @@ systemctl --user enable --now manitoba-maint-canary-seerr-arr-parity.timer
 # the "Seerr Updated / Reload" modal every 60s (QFLX-53: member-reported, never
 # detected). It only moves on a deploy/upgrade, so 6h is plenty. Read-only.
 systemctl --user enable --now manitoba-maint-canary-seerr-commit-tag.timer
+systemctl --user enable --now manitoba-maint-canary-kuma-push-stall.timer
 # Stream-cap cron liveness — every 15 min. The per-member concurrent-stream cap
 # is enforced by two CRONTAB entries (kill_stream.sh --max 4, stream_stats.sh),
 # a third scheduling plane neither the C-01 timer ledger nor timer-liveness
@@ -1444,7 +1473,7 @@ fi
 # Smoke 9–12: canary timers scheduled
 # Every canary in manifest/apps.yaml must appear here - tests/unit/test_canary_wiring.py
 # asserts that, so a new canary cannot ship with a timer nobody checks.
-for canary in movie anime mobile-ux vlogs-stall vlogs-time-integrity qbit-stall sab-stall bazarr-ingest tdarr-throttle-integrity tdarr-transcode-error tdarr-transcode-stall stream-cap-liveness cron-liveness entitlement-service unstick-rate kometa-libraries stale-log-watchdog kometa-deploy-drift prowlarr-indexer-health prowlarr-app-sync prowlarr-proxy-link-fatal plex-decision-stable-file tautulli-plex-link quota hardlink-integrity library-container-sanity plex-transcoder plex-playback plex-unmatched plex-intro-markers newsletter-digest thread-ceiling tdarr-scanner tdarr-healthcheck ucc-gate-stuck dash-asset-integrity timer-liveness deploy-drift rea-liveness arr-plex-parity seerr-arr-parity seerr-commit-tag; do
+for canary in movie anime mobile-ux vlogs-stall vlogs-time-integrity qbit-stall sab-stall bazarr-ingest tdarr-throttle-integrity tdarr-loopback-bind tdarr-transcode-error tdarr-transcode-stall stream-cap-liveness cron-liveness entitlement-service unstick-rate kometa-libraries stale-log-watchdog kometa-deploy-drift prowlarr-indexer-health prowlarr-app-sync prowlarr-proxy-link-fatal plex-decision-stable-file tautulli-plex-link quota hardlink-integrity library-container-sanity plex-transcoder plex-playback plex-unmatched plex-intro-markers newsletter-digest thread-ceiling tdarr-scanner tdarr-healthcheck ucc-gate-stuck dash-asset-integrity timer-liveness deploy-drift rea-liveness arr-plex-parity seerr-arr-parity seerr-commit-tag kuma-push-stall; do
   CT=$(remote_count "systemctl --user list-timers manitoba-maint-canary-${canary}.timer --no-pager 2>/dev/null | grep -c manitoba-maint-canary-${canary}.timer")
   if [ "${CT:-0}" -ge 1 ]; then
     gate "canary-timer-${canary}" pass "scheduled"

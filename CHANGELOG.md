@@ -1,5 +1,266 @@
 # Changelog
 
+## 2026-11-26 - Weekly audit: held finding dismissed, roll-up headline fixed (QFLX-126)
+
+The held single-model finding (radarr http2-stream-reset) is the same vendor-feed
+poll (ServerSideNotificationService, radarr.servarr.com) failing with an HTTP/2
+INTERNAL_ERROR instead of a timeout. Harmless, and it never paged. The weekly
+roll-up keeps only the first line of each notification, so every arr-unstick
+sweep showed as a bare "arr-unstick swept:". That first line now carries the
+count and the reasons.
+
+## 2026-11-24 - Weekly audit follow-through: one false page, twelve confirmed fixes (QFLX-126)
+
+The 2026-11-23 weekly audit paged one finding, Radarr "Failed to retrieve
+notifications". It is harmless: Radarr polling its vendor's announcement feed,
+which fails on the vendor's side a few times a day. A verified audit pass of the
+automation ran alongside it. Each finding below was confirmed three ways before
+it was fixed, and each fix ships with a test.
+
+- **The page itself.** The log-store source strips the logger name, so the
+  existing rule could not match. New rule `arr-cloud-news-fetch-bare` claims
+  the excerpt only when it is that one message and nothing else.
+- **Weekly summary.** Adds "Currently DOWN (not paged)" from Kuma state, so a
+  monitor red for more than seven days no longer reads "0 ... Clean". Routine
+  info notices are one number, not twelve names.
+- **Failed weekly post.** `discord_post_failed` no longer settles the week; the
+  hourly retry posts again. `rea-liveness` reds (`rea-summary-undelivered`)
+  when the failure still stands after 12 hours.
+- **Secrets in the shared temp dir.** Three canaries wrote a live qBittorrent
+  session cookie and queue files to the box's shared tmpfs, world-readable.
+  They now use a private `mktemp` dir under `~/.opt/maint`, umask 077. The five
+  *arr installers set a private `TMPDIR` so backup staging stays out of it too.
+- **Reaper.** P-4 keeps a series record that still has wanted or in-flight
+  episodes. An unreadable exclude file aborts the run. A movie Radarr cannot
+  vouch for is withheld. Seerr reconciliation refuses over 25 rows
+  (`QFLIX_REAPER_SEERR_MAX_ROWS`) and keeps a movie Radarr is still searching for.
+- **unstick.** Download-client categories map to their *arr (`tv-sonarr`,
+  `sonarr-anime`, `radarr-anime`); any other category is refused, not deleted.
+- **arr-housekeeping.** When one *arr has 5 or more downloads past the import
+  grace at once (`ARR_IMPORT_SYSTEMIC_MIN`), import-mode delete, blocklist and
+  park are held and reported instead of run.
+- **Remux janitors.** Re-stat before the replace; a file that changed or
+  vanished during the remux is skipped, not overwritten or recreated.
+- **Entitlement oracle.** New row 2a pages a payer the service has forgotten
+  even while another payer is entitled, unless the gate already reduced them.
+- **app_status.** The per-member `top5` section is opt-in, so the bare run (the
+  legacy Heartbeat key's forced command) no longer returns it.
+- **audit-live.** Moved from :15 to :45 to sit clear of Kuma's nightly push
+  stall, with a 15-minute retry (twice per slot).
+
+Box steps (env files, leftover temp files) and the operator's decisions
+(rotating the exposed secrets, the legacy phone key) are on the ticket.
+
+## 2026-11-19 - QFlix mail goes only to entitled members (QFLX-125)
+
+The Listmonk Subscribers list held 17 records (12 confirmed) while only about
+five people are active members. The nightly `listmonk-sync.py` added every Plex
+friend and Seerr user and never removed anyone, so de-entitled and never-paid
+accounts kept receiving the digest and maintenance notices.
+
+- **Fix.** `qflix-entitlement.py` now ends each armed run by reconciling the
+  list from its own plans (`lib/mail_members.py`): entitled or exempt share
+  accounts stay, everyone else is unsubscribed from the list (never deleted,
+  never blocklisted), re-entitled members are re-added. Fails closed, sends
+  nothing, logs counts only, backs up before any change. Optional
+  `secrets/mail-allowlist.txt` (household ids) restricts recipients to the
+  operator's named list; while it disagrees with the gate the sync only removes.
+- **`listmonk-sync.py`** only subscribes people in the gate's snapshot
+  (`~/.opt/maint/entitlement/mail-eligible.json`) and aborts if it is missing or
+  older than 48h.
+- Mail transport (Gmail SMTP) is unchanged.
+
+## 2026-11-03 - MP4s keep their container; Verity un-parked, Kuma 126 green (QFLX-97)
+
+`Canary Tdarr Transcode Error` (Kuma 126) had been red for ~167h on one file,
+`Verity (2026) WEBDL-1080p.mp4`. The file and the canary were fine; the flow was
+wrong.
+
+- **Cause.** Both ffmpeg paths in `qflix-direct-play-fix` ended in an
+  unconditional `Set Container mkv`, with every source stream copied. Matroska
+  cannot hold `mov_text` subtitles or the MP4 chapter text track (`bin_data`),
+  so the muxer aborted: `[matroska] Subtitle codec 94213 is not supported`.
+  Verity was the only one of the library's MP4s with non-AAC audio (EAC3), so
+  it was the only one that ever reached ffmpeg.
+- **Fix.** New `checkFileExtension` gates `qfxCheckMp4Audio` / `qfxCheckMp4Video`
+  ("mp4") between Ensure-AAC and Set-Container. An MP4 goes straight to Execute
+  and keeps its own container, gaining only the AAC track (or the h264 re-encode
+  on the video path). Every other container takes the old mkv path unchanged.
+  `forceConform` was rejected: it would have deleted all 36 subtitle tracks.
+  Pinned by `tests/unit/test_tdarr_flow_mp4_keep_container.py`.
+- **Proof before the real file.** A harness ran Tdarr's own installed plugin JS
+  and ffmpeg 5.0.1 over the flow graph on a 60s clip cut from Verity with the
+  same 40-stream layout. The old flow reproduced the matroska error. The new flow
+  returned every source stream plus AAC. A 10s HEVC MP4 took the video path and
+  stayed MP4 (h264 High@4.1, yuv420p). An MKV control still went to mkv.
+- **Live.** The flow was pushed through Tdarr's `cruddb` API (in memory) and
+  `50b`'s `ensure_flow` (on disk plus the sidecar). The repo, memory, disk and
+  sidecar are byte-identical, with no restart. A verified backup was taken.
+  Plex and Tautulli showed 0 sessions. Only Verity was requeued, and it took
+  `.. qfxEnsureAacAudio > qfxCheckMp4Audio > qfxExecuteAudio > qfxReplace` in
+  3m45s.
+- **Result.** Before: 40 streams (h264, eac3 5.1, 36 mov_text, bin_data chapter
+  track, mjpeg cover), 8,909,853,470 B. After: all 40 still present, with every
+  subtitle language in order, plus `aac` 2.0 128k, plus a regenerated chapter
+  track, 9,027,303,132 B. Duration is identical (7256.834s) and the 9 chapters
+  are identical. Plex re-analysed it as mp4, h264, eac3+aac, with 36 subtitles
+  and 9 chapters, and its decision is `directplay`. Kuma 126 went green on a
+  manual canary run (0 parked beyond 48h).
+- **Known side effect.** ffmpeg writes a fresh chapter track from the parsed
+  chapters and keeps the original as a plain data stream (re-tagged `gpmd`). The
+  output therefore has one extra data stream. Plex ignores data streams.
+- **Other MP4s.** All 14 MP4 records were dry-run through the old and new flows
+  with the real plugins. The 12 h264+AAC files route identically and never reach
+  ffmpeg (`qfxCheckAac > qfxReplace`). Verity now does the same, so there is no
+  re-process loop.
+- **`Primetime (2026) WEBDL-1080p.mp4`** arrived about 1h before the deploy
+  with the same shape and hit the old flow. It was fixed the same way, on the
+  operator's instruction, with the same safeguards: probe recorded, verified
+  backup, 0 sessions, one-file requeue, and the same node trail. Before: 5
+  streams (h264, eac3 5.1, 2 mov_text, mjpeg cover), 8,440,657,046 B, 6589.44s.
+  After: all 5 plus `aac` 2.0, 8,544,683,234 B, and the same duration. Plex
+  reports `directplay`. The canary now shows 0 Transcode-error records in total.
+- **Review fix: not every MP4 stream copies back into MP4.** Tdarr's ffmpeg
+  5.0.1 refuses `flac` and `truehd` in MP4 as experimental (Execute never passes
+  `-strict -2`) and has no MP4 tag for `pcm_*`. Such MP4s exited 1 on the
+  keep-container path, where the old mkv path exited 0. A second gate on each path
+  (`qfxCheckNoMp4CopyAudio` / `qfxCheckNoMp4CopyVideo`, audio `codec_name`
+  includes `flac,truehd,pcm_`) sends them back to mkv.
+  - **Measured:** I generated MP4s on the box and ran them through Tdarr's own
+    plugins and ffmpeg. aac, ac3, eac3, mp3, mp2, opus, vorbis, dts and alac copy
+    into MP4 cleanly. flac, truehd, pcm_s16le and pcm_s24le now take mkv and exit
+    0, the same as the old flow. An HEVC+FLAC MP4 takes the mkv video path.
+  - **Known limit:** an MP4 that carries one of those codecs *and* mov_text
+    cannot be remuxed into either container without dropping a stream, and it
+    still fails. It failed the same way before QFLX-97.
+  - **Wording:** the earlier claim that keep-container "cannot fail where mkv
+    did" was wrong and is corrected in the flow description and the test
+    docstring.
+  - **Live:** deployed the same way, with repo, memory and disk identical. All 14
+    MP4 records route identically under both flow versions, so no live file is
+    affected.
+- **Rollback.** Revert the commit and redeploy master's flow JSON the same way
+  (`cruddb` update, then `ensure_flow`). The files need no rollback, since they
+  only gained a stream.
+
+## 2026-11-03 - Plex decision canary reads a log with binary bytes in it (QFLX-97)
+
+`Canary Plex Decision Stable File` had been red since 2026-11-02T14:35Z as
+`plex-log-unparseable`, and Plex was fine. Line 43 of `Plex Media Server.log` is
+an "Error parsing HTTP request" line carrying raw request bytes. One such byte
+makes GNU grep treat the whole file as binary and print only "binary file
+matches".
+
+- **Probe 0** (`grep -oE` for the newest timestamp) found nothing, which is the
+  red.
+- **Probe 1** (`grep -F` for decision failures) was the worse half. It would have
+  fed that notice to the loop instead of the failure lines, so a real finding
+  would have read as `seen=0` and a clean PASS.
+
+Both reads now use `grep -a`. New tests splice a binary line into the fixture
+log. They check that the freshness probe still passes, that a stable unplayable
+file still reds through the binary line, and that every `grep` of `$LOG` carries
+`-a`. All three fail on the old script.
+## 2026-11-03 - Only our uid can reach Tdarr (QFLX-97)
+
+QFLX-96 took Tdarr off the internet, but `127.0.0.1` on this slot is shared by
+every tenant (one network namespace, ~150 listening uids), and Tdarr 2.17.01
+has no working auth: whoever connects can rewrite its DB and reach its plugin
+and ffmpeg-argv routes as our uid. Cut over live at 06:44 UTC with one Tdarr
+restart at 0 busy workers (after the Verity requeue finished).
+
+- **Tdarr has no TCP port.** `50a` now makes it listen on
+  `/run/user/<uid>/qflix-tdarr/tdarr.sock` (dir 0700, ownership checked, stale
+  socket cleared) and keeps reporting `remoteAddress 127.0.0.1`, which nodeRelay
+  stores on the node record. It migrates a QFLX-96-patched `servers.js` in place.
+- **uid relay.** New `scripts/ops/tdarr-uid-relay.py` serves
+  `127.0.0.1:<serverPort>` and forwards a connection only when
+  `NETLINK_SOCK_DIAG` (exact 4-tuple lookup of the peer socket, reply verified)
+  says it belongs to our uid. Any lookup error is a refusal. It reads nothing
+  from a client before deciding. Tdarr Node, the pusher probe and every API
+  script keep the same address and need no changes.
+- **The port is never free.** `tdarr-uid-relay.socket` holds it in the systemd
+  user manager, so a relay crash or restart queues connections instead of
+  leaving the port for a co-tenant to bind and impersonate the server to our
+  Node. Measured live: during a relay restart, no 100 ms sample saw the port
+  without a listener.
+- **Install and upgrade reproduce it.** New `50d-tdarr-uid-relay.sh` (refuses
+  relay code whose `--selftest` fails on the box, backs up what it replaces,
+  adds dependency drop-ins to both Tdarr units). `50-tdarr-install.sh` calls it and
+  hands the port over with stop Tdarr, start socket, start Tdarr. The
+  tdarr-server `zip_swap` post steps are now 50a, then start socket + service.
+- **Heal the right thing.** `heartbeat-tdarr-server.sh` probes Tdarr on its
+  socket and restarts only the relay when Tdarr is up but the relay is not;
+  previously a relay outage would have looked like Tdarr down and cost
+  in-flight transcodes. `tdarr-port-drain.sh` drains the unix socket (the
+  relay owns the TCP port for good).
+- **Watched.** Canary `tdarr-loopback-bind` (still hourly at :55: every
+  15-minute phase collides with an hourly timer) now asserts the port's only
+  holder is the relay, that the socket unit holds the exact address, that no
+  Tdarr process owns any TCP listener, the 0700 dir, both markers, and the
+  running relay's heartbeat (fresh, unit MainPID, allows only our uid, own
+  kernel-lookup selftest passing, code matches disk), plus the on-disk
+  `--selftest`. A dead relay also reds the per-minute "Tdarr" monitor, whose
+  probe goes through it. Smoke `tdarr-loopback-bound` asserts the same model;
+  new `tdarr-relay-uid-gate`.
+
+- **The Node never serves a squatter.** It `Requires=` the socket unit (PR #131
+  review): if a co-tenant binds the port first, the socket fails and the Node
+  does not start, instead of starting beside the squatter and running their
+  flows as our uid, as the first draft's `Wants=` allowed.
+
+Residual R-TDARR-COTENANT-LOOPBACK is narrowed, not closed: a co-tenant who
+binds the port before our socket (boot, or the installer handover) can hold it
+and cause an outage that our API scripts talk into; plus relay DoS and
+same-uid trust.
+
+## 2026-11-02 - Tdarr is off the internet; its tunnel works (QFLX-96)
+
+Tdarr 2.17.01 has no working auth, and it was reachable two ways without a
+login: the `/tdarr/` nginx route, and the raw port on the box's public address.
+Both closed live, with one Tdarr restart while no worker was busy.
+
+- **Route retired.** `proxy.d/tdarr.conf` moved aside and nginx reloaded. Its
+  comment said the parent server block enforced `auth_basic`; nothing did. The
+  installer now retires the fragment instead of writing it.
+- **Loopback bind.** `listen(port, cb)` passes no host, so `serverIP` and the
+  unit's `HOST=` never bound anything. New `50a-tdarr-server-loopback.py` patches
+  `srcug/api/servers.js`, marker-guarded and all-or-nothing, in the same way as
+  the existing `worker1.js` patch. Hardcoded so a rewritten config fails closed.
+- **Tunnel loop.** Any `Host` containing `serverPort` was redirected to
+  `webUIPort`, and this box pins the two equal, so a tunnel looped on every path
+  outside `api/v2`. The same patch gates the redirect on the ports differing.
+- **Installer verify fails closed** on a public 200 or a non-loopback bind. Smoke
+  gains `tdarr-loopback-bound` and `tdarr-no-public-route`.
+- **Docs:** the claim that the outer nginx applies htpasswd was false and is
+  corrected. Each route is only as private as the app behind it.
+
+- **UI panels fill (2026-11-03).** The `/webui` socket.io namespace lived on a
+  second server bound to `webUIPort`, which never listens while it equals
+  `serverPort` (a swallowed `EADDRINUSE` on 18 of 18 starts since 2026-08-20,
+  before and after the loopback patch). The browser got `Invalid namespace`, so
+  Nodes, OS Mem, Libraries and Flows were empty. 50a's fourth edit, in
+  `srcug/api/mainApi.js`, registers `/webui` on the one listener when the ports
+  are equal. Applied live with one Tdarr restart at 0 busy workers; the node
+  re-registered and a browser over the tunnel shows every panel. Smoke gains
+  `tdarr-webui-namespace`, a real socket.io handshake: nothing spoke socket.io
+  before, which is how this survived.
+- **Upgrades keep the patch.** The tdarr-server `zip_swap` unzipped the vendor
+  files and restarted with no re-patch, while its loopback health probe passed
+  on a wildcard bind. 50a is now its post step (shipped by 240), and a refusal
+  stops the upgrade before the restart.
+- **A scheduled bind watcher.** New hourly canary `tdarr-loopback-bind` (Kuma
+  "Canary Tdarr Loopback Bind") asserts the live listener is `127.0.0.1` only
+  and servers.js still carries the patch. Every other Tdarr probe asks over
+  loopback, which a wildcard listener also answers, so a revert stayed green
+  until someone ran smoke by hand. Ships with the next 240 deploy.
+- **Installer verify polls the bind** for up to 180s instead of sampling once
+  ~15s after the restart (starts here have taken 52-124s), and says "not
+  listening" apart from "listening on the wrong address".
+
+Loopback is shared with other tenants on this slot: see residual
+R-TDARR-COTENANT-LOOPBACK.
+
 ## 2026-10-10 - Postgres goes native by dump/restore; the upgrade child is retired (QFLX-37)
 
 **UCC divorce A13.** `scripts/configure/312-native-postgres-install.sh` moves
@@ -762,8 +1023,8 @@ the new cache path and no further EACCES.
   re-count found **7**, five of them landing the day after that entry was
   written - 145 findings that never reached Discord, not 42. The mechanism
   reading was right; the scale was not.
-- user-r added to the Plex share on 2026-08-22 and exempted. Welcome removed - an
-  exempt household is not being asked to subscribe - and her Seerr account, which
+- A member was added to the Plex share on 2026-08-22 and exempted. Welcome removed - an
+  exempt household is not being asked to subscribe - and their Seerr account, which
   the newPlexLogin path had created at `permissions=0`, was granted the standard
   member set.
 

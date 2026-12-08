@@ -84,6 +84,7 @@ sys.path.insert(0, str(_HERE / "lib"))
 import access_state as ST                                    # noqa: E402
 import entitlement as ENT                                    # noqa: E402
 import hostpolicy as HP                                      # noqa: E402  (QFLX-16)
+import mail_members as MM                                    # noqa: E402  (QFLX-125)
 import members as MEM                                        # noqa: E402
 import oracle_state as OSTATE                                 # noqa: E402
 import payer_oracle as ORACLE                                 # noqa: E402
@@ -408,10 +409,16 @@ def _push_kuma(status: str, msg: str) -> None:
         warn("Kuma push failed (non-fatal): %s" % exc)
 
 
-def _notify(msg: str, level: str = "info") -> None:
+# QFLX-123: the gate's Kuma monitor is member-facing (manifest `paging:`), so a
+# notify tagged with it pages; untagged ones roll into the weekly summary.
+GATE_MONITOR = "QFlix Entitlement Gate"
+
+
+def _notify(msg: str, level: str = "info", *, source: Optional[str] = None,
+            summary: Optional[str] = None) -> None:
     try:
         from lib.notify import notify
-        notify(msg, level)
+        notify(msg, level, source=source, summary=summary)
     except Exception as exc:
         warn("notify failed (non-fatal): %s" % exc)
 
@@ -726,8 +733,9 @@ def plan_for_share(
     #
     # Two exceptions stay frozen. Inside the deadline (amnesty, new arrival)
     # nothing moves. And an EVER-entitled account going never-seen is the sync
-    # projection dying, not a lapse -- payer_oracle.judge() row 3 pages it and
-    # the gate must hold still. Floor writes here count toward the blast-
+    # projection dying, not a lapse -- payer_oracle.judge() pages it (row 2a
+    # while the share still holds access, even when other payers read
+    # entitled; row 3 when nobody does) and the gate must hold still. Floor writes here count toward the blast-
     # radius tripwire (is_reduction), so a dead projection that turns everyone
     # into a miss is refused, not obeyed.
     if answer.never_seen:
@@ -845,6 +853,24 @@ def household_ever_entitled(hh: "MEM.Household", state: "ST.AccessState") -> boo
     return False
 
 
+def household_already_reduced(hh: "MEM.Household", state: "ST.AccessState") -> bool:
+    """True when every ever-entitled Plex account in this household was last
+    MOVED TO THE FLOOR by the gate (record_action() stores the applied plan
+    state, so last_action == S_EXPIRED). A never-seen freeze on such a
+    household holds only the floor. False when there is no ever-entitled
+    account, or any of them was last granted or never acted on: that share may
+    still hold full access (payer_oracle row 2a, QFLX-126)."""
+    seen = False
+    for email in hh.accounts:
+        acct = state.accounts.get(email.lower())
+        if acct is None or not acct.ever_entitled:
+            continue
+        seen = True
+        if acct.last_action != S_EXPIRED:
+            return False
+    return seen
+
+
 def build_declared_payers(
     roster: "MEM.Roster", state: "ST.AccessState",
     declared_at: Dict[str, dt.datetime],
@@ -864,6 +890,7 @@ def build_declared_payers(
             ever_entitled=household_ever_entitled(hh, state),
             currently_yes=bool(answer and answer.grants),
             currently_never_seen=bool(answer and answer.never_seen),
+            already_reduced=household_already_reduced(hh, state),
         ))
     return out
 
@@ -1768,7 +1795,8 @@ def main(argv=None) -> int:
                    "with --max-reduce-pct 0 after looking."
                    % (len(reducing), len(governed), pct, args.max_reduce_pct))
             warn(msg)
-            _notify("QFlix entitlement: " + msg, "warn")
+            # Gate error: the tripwire is refusing reductions. Pages.
+            _notify("QFlix entitlement: " + msg, "warning", source=GATE_MONITOR)
             mutating = [p for p in mutating if not is_reduction(p)]
 
     # ---- apply -----------------------------------------------------------
@@ -1815,6 +1843,33 @@ def main(argv=None) -> int:
     except OSError as e:
         warn("could not persist state (clocks may repeat): %s" % e)
 
+    # ---- mailing list follows entitlement (QFLX-125) ----------------------
+    # Same plans, same run: a member who is not entitled/exempt comes off the
+    # QFlix mailing list now, and one who is re-entitled goes back on. Reversible
+    # (unsubscribe, never delete), sends nothing, fails closed, logs counts only.
+    # Never fatal and never turns the gate red: the mail list is not access.
+    try:
+        by_email_roster = roster.by_email()
+
+        def _tagalong(addr: str) -> bool:
+            hh = by_email_roster.get(addr.lower())
+            return bool(hh and hh.is_plex_only(addr))
+
+        elig = MM.eligibility_from_plans(
+            plans, _tagalong,
+            household_of=lambda a: (by_email_roster[a.lower()].id if a.lower() in by_email_roster else None),
+            allow=MM.read_allowlist(MM._secrets_dir()))
+        if elig.remove_only:
+            warn("mail-sync: allowlist and gate disagree (gate-active-not-listed=%d, listed-not-active=%d); "
+                 "remove-only until the operator rules" % (elig.unlisted_active, elig.listed_inactive))
+        MM.write_eligible(state_dir, elig, now)
+        mres = MM.reconcile(MM.Listmonk.from_secrets(),
+                            int((MM._secrets_dir() / "listmonk.list_id").read_text().strip()),
+                            elig, state_dir, now=now, execute=execute)
+        (log if mres.ok else warn)(mres.line())
+    except Exception as e:                                   # noqa: BLE001
+        warn("mail-sync skipped: %s" % type(e).__name__)
+
     # ---- notify ----------------------------------------------------------
     if not args.no_notify:
         # THROTTLED. This runs 96 times a day, so anything sent without memory
@@ -1829,18 +1884,30 @@ def main(argv=None) -> int:
         # escalation, not a repeat.
         for p in plans:
             if p.alert and state.should_alert(p.email, p.alert, now):
-                _notify("QFlix entitlement: %s" % p.alert, "warn")
+                # QFLX-123 arbiter ruling: the per-account alert is the human
+                # check before a member loses access - member-facing, pages
+                # with its detail. The summary only matters if the paging list
+                # ever drops the gate (then it keeps the account out of the
+                # roll-up file).
+                _notify("QFlix entitlement: %s" % p.alert, "warning",
+                        source=GATE_MONITOR,
+                        summary="entitlement: per-account alert (detail in notify.log)")
                 state.mark_alert(p.email, p.alert, now)
         if execute:
             # Mutations are rare and each one is a distinct event, so these are
             # not throttled. If they ever become chatty, that is itself the
             # signal something is looping.
             for line in out.applied:
-                _notify("QFlix entitlement: %s" % line, "info")
+                _notify("QFlix entitlement: %s" % line, "info",
+                        summary="entitlement: access change applied")
         if should_send_digest(plans, now) and state.should_digest(now):
             body = digest_lines(plans, now)
             if body:
-                _notify("QFlix entitlement countdown\n" + "\n".join(body), "info")
+                # Same ruling: the countdown is the operator's last look before
+                # a reduction lands. Pages.
+                _notify("QFlix entitlement countdown\n" + "\n".join(body), "info",
+                        source=GATE_MONITOR,
+                        summary="entitlement: countdown digest")
                 state.mark_digest(now)
         if state.dirty:
             try:

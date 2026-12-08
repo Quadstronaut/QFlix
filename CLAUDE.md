@@ -20,10 +20,30 @@ When the operator says something was purged, **verify on the box** (`~/.apps/`, 
 ## How work ships
 - Every maintenance concern is its **own module / timer / Kuma check** (compartmentalize for the coming migration); don't fold jobs together because cadences overlap.
 - New self-pusher → register in `lib/kuma.py STANDALONE_SELF_PUSH_MONITORS` (audit + bootstrap read it). Kuma audit reads `kuma.db`, not `/metrics`.
-- Improvements you notice → `TaskCreate`, not a passing mention. Surface known issues proactively.
+- QFlix is a stable product. Problems and improvements you notice get fixed in the same session, in the same change where they fit; nothing is dropped and nothing sits. Only what truly cannot be finished is recorded, on the ticket it came from - never as new follow-up tickets (global ticket rules).
 - Trust durable logs (`~/.opt/maint/*`) over journald; SAB/qBit APIs lie — re-poll to verify.
 - **Phone fixer (QFLX-70):** QFlix Admin "Fix" page fires routine "QFlix Fix (phone)" → cloud session. Cloud sandboxes cannot SSH; box access there is private `qflix-brain` `bin/boxrun` (GitHub Actions). Memory dir is a clone of `qflix-brain`. Design: `docs/superpowers/specs/2026-10-21-phone-fixer-design.md`.
 - Migration to the Gold slot lives on `feature/migration` (worktree `../QFlix-migration`); trigger phrase is "migrate me".
 
 ## Memory
 Project memory (`~/.claude/projects/G--Documents-GIT-Ultra-cc-QFlix/memory/`) holds ~100 dated incident notes; the memory-router hook surfaces matches per prompt. Dated facts there can be stale — this file and the manifest win.
+
+## Release bar
+
+Ticket, review and scope rules live in the global `~/.claude/CLAUDE.md` (Jira section) and are not repeated here. This section is only this repo's bar: read it before starting, and judge every review finding against it.
+
+**Release:** maintenance (bug fixes and dependency updates only)
+
+**Done means**
+- The pytest, audit and pwsh jobs are green on master.
+- Master, GitHub and the running box are on the same commit.
+- Canaries and monitors are green, member-facing ones included.
+- Dependency update PRs are merged once CI is green, not parked.
+
+**Out of scope (label `parked`, do not ticket)**
+- New apps or features.
+- Restoring retired services.
+- The slot migration (lives on its own branch, starts on the operator's trigger phrase).
+- Audit findings that do not affect members: note them in the weekly summary, no ticket.
+
+**Proof:** `bash tests/run.sh -q`

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Phase 27 + 28 — Tdarr Server + Node install. Idempotent.
 #  - Tdarr_Updater downloads pinned Server + Node binaries
-#  - Server config: 127.0.0.1:<port>, auth=true, seeded API key
-#  - Node config: points at local Server
+#  - Server patched to listen on a unix socket only (50a-tdarr-server-loopback.py)
+#  - uid relay on 127.0.0.1:<port> -> that socket, our uid only (50d, QFLX-97)
+#  - Server config: <port>, seeded API key
+#  - Node config: points at local Server (through the relay)
 #  - user-systemd services for both
-#  - nginx /tdarr/ fragment (htpasswd-protected by parent server block)
+#  - NO public route: Tdarr is tunnel-only (QFLX-96), any legacy one is retired
 #  - heartbeat crons for both
 #  - Phases 29-31 (library config + workflows + ops cleanup) stay operator-deferred
 set -euo pipefail
@@ -18,19 +20,22 @@ source "$HERE/../lib/ports.sh"
 #   1. storage.tdarr.io 404s on that version
 #   2. Tdarr_Updater self-updates to whatever is "latest" (currently 2.71.01),
 #      ignoring our pin
-#   3. Tdarr_Server 2.71.01 requires GLIBC_2.34, but Debian 11 (Ultra.cc)
-#      has GLIBC_2.31 — hard runtime incompatibility
-# 2.17.01 is the last version that ships with Server + Node binaries built
-# against an older glibc. We bypass Tdarr_Updater entirely and download the
+#   3. Tdarr 2.18.01-2.90.01 have a bypassable auth gate; any upgrade
+#      target must be 2.91.01+ (own project, QFLX-97 item 4). GLIBC is
+#      not the blocker (box runs glibc 2.41).
+# 2.17.01 stays pinned until that upgrade is planned. We bypass Tdarr_Updater entirely and download the
 # Server.zip + Node.zip artifacts directly.
 TDARR_VER="2.17.01"
 # Hard requirement — placeholder must never reach a live curl/nginx.
 PUBLIC_HOST="$(secret_read seedbox.host)"
 
-# ── Step 1: claim port (Tdarr 2.17 serves Web UI + API + Node-protocol on
-#    a single serverPort. webUIPort is NOT bound, but the server's
-#    internal redirect builder defaults to :8265 unless we set it — so
-#    pin it to the same value as serverPort below). ──────────────────────
+# ── Step 1: claim port. ONE port for UI + API + Node protocol, because
+#    webUIPort == serverPort below. Stock Tdarr 2.17 assumes two: the second
+#    listener (server2) dies on a swallowed EADDRINUSE at every start, and it
+#    was NOT harmless — the UI's /webui socket.io namespace lived only there,
+#    so the browser got "Invalid namespace" and every panel stayed empty. 50a
+#    moves /webui onto the one listener and gates the self-redirect the same
+#    equality would loop on. ───────────────────────────────────────────────
 claim_port tdarr.server_port
 SERVER_PORT=$(secret_read tdarr.server_port)
 log_info "tdarr port (UI + API + Node) = $SERVER_PORT"
@@ -43,7 +48,7 @@ fi
 API_KEY=$(secret_read tdarr.api_key)
 
 # ── Step 3: download Server + Node zips directly (NOT via Tdarr_Updater) ───
-# Tdarr_Updater self-updates to latest (currently incompatible with glibc 2.31).
+# Tdarr_Updater self-updates to latest (ignores our pin).
 # Direct .zip downloads from storage.tdarr.io stay pinned.
 sshm "TDARR_VER='${TDARR_VER}' bash -s" <<'INSTSCRIPT'
 set -euo pipefail
@@ -92,7 +97,19 @@ print("QFlix worker1.js null-guard applied")
 PY
 INSTSCRIPT
 
+# ── Step 3b: unix-socket listener, self-redirect gate, shared /webui ───────
+# (QFLX-96, QFLX-97.) A re-unzip above restores the vendor files (servers.js,
+# mainApi.js), so this runs on every install and before the restart in step 6d
+# that loads it. Its own header says why. manifest/apps.yaml runs the same file
+# as the tdarr-server zip_swap post step, so lifecycle upgrades keep it too.
+sshm 'python3 -' < "$HERE/50a-tdarr-server-loopback.py"
+
 # ── Step 4: server config ──────────────────────────────────────────────────
+# `auth` and `seededApiKey` are INERT on 2.17.01: a keyless /api/v2/cruddb
+# answers 200. `serverIP` does not bind anything either. Do not read this file
+# as a security control; the unix socket from step 3b and the uid relay from
+# step 6a2 are the only ones. serverPort is still the address every client
+# uses: the relay listens on it.
 sshm "cat > ~/.apps/tdarr/configs/Tdarr_Server_Config.json" <<JSON
 {
   "serverIP": "127.0.0.1",
@@ -150,6 +167,12 @@ scpm_to "$HERE/../ops/tdarr-port-drain.sh"     '~/scripts/ops/tdarr-port-drain.s
 scpm_to "$HERE/../ops/ffmpeg-threadcap-shim.sh" '~/scripts/ops/ffmpeg-threadcap-shim.sh' >/dev/null
 sshm 'chmod +x ~/scripts/ops/tdarr-port-drain.sh ~/scripts/ops/ffmpeg-threadcap-shim.sh'
 
+# 6a2: the uid relay (QFLX-97), BEFORE step 6d moves Tdarr onto its unix
+# socket. Writes tdarr-uid-relay.socket (systemd holds the port) and .service,
+# plus Wants= drop-ins for both Tdarr units; never touches Tdarr itself. While
+# Tdarr still holds the port it installs without starting, and 6d hands over.
+bash "$HERE/50d-tdarr-uid-relay.sh"
+
 # 6b: server unit.
 sshm "bash -s" <<'SERVERUNIT'
 set -euo pipefail
@@ -166,9 +189,9 @@ StartLimitIntervalSec=300
 StartLimitBurst=5
 
 [Service]
-# serverIP/HOST pin the listener to loopback (nginx fronts it). This lived only
-# on the box until 2026-08-20 — the installer wrote a unit without it, so any
-# re-run silently un-pinned the listener.
+# serverIP/HOST are INERT (Tdarr never reads HOST, and serverIP is only
+# logged); the listener is pinned by the 50a patch, to a unix socket since
+# QFLX-97. Kept so the unit text stays what the box has run since 2026-08-20.
 Environment="HOST=127.0.0.1" "serverIP=127.0.0.1"
 Type=simple
 WorkingDirectory=%h/.apps/tdarr/Tdarr_Server
@@ -262,7 +285,13 @@ UNIT
 
 systemctl --user daemon-reload
 systemctl --user enable tdarr-server.service tdarr-node.service
-systemctl --user restart tdarr-server.service
+# Stop, take the port, start (QFLX-97). A Tdarr still on the QFLX-96 TCP bind
+# holds 127.0.0.1:<port> until it stops; the relay socket takes it the moment
+# it is free, before the patched Tdarr comes up on its unix socket. On a box
+# already moved over, the socket start is a no-op and this is a plain restart.
+systemctl --user stop tdarr-server.service
+systemctl --user start tdarr-uid-relay.socket tdarr-uid-relay.service
+systemctl --user start tdarr-server.service
 sleep 5
 systemctl --user restart tdarr-node.service
 NODEUNIT
@@ -281,41 +310,68 @@ sshm 'chmod +x ~/scripts/ops/heartbeat-tdarr-*.sh
  echo "*/5 * * * * /home/quadstronaut/scripts/ops/heartbeat-tdarr-node.sh") | crontab -'
 log_info "heartbeat crons installed"
 
-# ── Step 8: nginx /tdarr/ fragment (Tdarr supports webUIBaseUrl natively) ──
-sshm "PORT=${SERVER_PORT} bash -s" <<'NGXSCRIPT'
-cat > ~/.apps/nginx/proxy.d/tdarr.conf <<NGX
-location /tdarr/ {
-    # Parent server block enforces auth_basic. Tdarr's own auth=true is
-    # defense in depth on the API itself.
-    proxy_pass http://127.0.0.1:${PORT}/;
-    proxy_http_version 1.1;
-    proxy_set_header Host \$host;
-    proxy_set_header X-Real-IP \$remote_addr;
-    proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto \$scheme;
-    proxy_set_header X-Forwarded-Prefix /tdarr;
-
-    # WebSockets — Tdarr Web UI streams job updates live
-    proxy_set_header Upgrade \$http_upgrade;
-    proxy_set_header Connection "upgrade";
-    proxy_read_timeout 1d;
-    proxy_send_timeout 1d;
-    proxy_buffering off;
-}
-NGX
+# ── Step 8: no public route (QFLX-96) ──────────────────────────────────────
+# This step used to write proxy.d/tdarr.conf, with a comment claiming the parent
+# server block enforced auth_basic. It never did: nothing in nginx.conf or
+# sites-available/default sets auth_basic for it, so the fragment published the
+# admin UI and API to anyone. Tdarr has no auth of its own, so there is nothing
+# for a route to lean on. Reach it over the tunnel (docs/internal-app-tunnels.md).
+# Retiring here, not just no longer writing, means a re-run cleans an old slot.
+sshm 'bash -s' <<'NGXSCRIPT'
+set -euo pipefail
+F=~/.apps/nginx/proxy.d/tdarr.conf
+[ -e "$F" ] || exit 0
+mv "$F" "$F.bak-$(date -u +%Y%m%dT%H%M%SZ)"
 /usr/sbin/nginx -p ~/.apps/nginx/ -c nginx.conf -t
 systemctl --user reload nginx
 NGXSCRIPT
-log_info "nginx /tdarr/ fragment live"
+log_info "no public /tdarr/ route"
 
 # ── Step 9: verify (allow server boot time) ────────────────────────────────
-sleep 5
-HTPW=$(secret_read htpasswd.password)
-HTTP=$(curl -sk -m 10 -u "quadstronaut:${HTPW}" -o /dev/null -w '%{http_code}' "https://${PUBLIC_HOST}/tdarr/api/v2/status")
-case "$HTTP" in
-  200|401) log_info "✓ tdarr reachable through nginx (HTTP $HTTP — 401 is OK if Tdarr auth gates the path)" ;;
-  *)       log_warn "tdarr returned HTTP $HTTP — give it 60s and try again, or check ~/.apps/tdarr/logs/server.err" ;;
-esac
+# Fails closed. A public 200 from either path is an open admin API, so it stops
+# the install; the listener checks are what prove the running processes took
+# the patch: Tdarr on its unix socket, and the ONLY TCP listener on the port
+# being the relay.
+#
+# Polled, not sampled once. Only ~15s separate the step 6d restart from here,
+# and this box has measured 10.8s, 52s, 54s and (first start after a reboot)
+# ~124s from start to listen. One sample turned a slow-but-good start into a
+# false failure AFTER every step had applied. The loop runs on the box in ONE
+# session (no SSH per tick) and stops once Tdarr answers on its socket, so a
+# normal start costs nothing.
+SOCK_DIR='/run/user/$(id -u)/qflix-tdarr'
+UP=$(sshm "for _ in \$(seq 1 60); do curl -sfm 5 --unix-socket ${SOCK_DIR}/tdarr.sock -o /dev/null http://localhost/api/v2/status && { echo up; break; }; sleep 3; done" || true)
+[ "$UP" = up ] || die "tdarr not answering on its unix socket after 180s — a start problem; check ~/.apps/tdarr/logs/server.err"
 
-log_info "Phase 27+28 complete — Tdarr Server + Node running. Web UI: https://${PUBLIC_HOST}/tdarr/"
+# "Not listening", "listening somewhere else" and "a Tdarr process owns TCP"
+# are different faults with different fixes, so they die with different words.
+BIND=$(sshm "ss -ltnH 'sport = :${SERVER_PORT}' | awk '{print \$4}' | sort -u | tr '\n' ' '" || true)
+[ -n "$BIND" ] || die "nothing listening on :${SERVER_PORT} — tdarr-uid-relay is down; check ~/.apps/tdarr/logs/relay.log"
+[ "$BIND" = "127.0.0.1:${SERVER_PORT} " ] || die "listening on '${BIND}', not 127.0.0.1 only"
+# The fd is shared by the systemd user manager (tdarr-uid-relay.socket) and the
+# relay it was passed to; nobody else may hold it.
+OWNER=$(sshm "ss -ltnpH 'sport = :${SERVER_PORT}' | grep -oP 'pid=\K[0-9]+' | sort -u | tr '\n' ' '" || true)
+RELAY_PID=$(sshm 'systemctl --user show -p MainPID --value tdarr-uid-relay.service' || true)
+MGR_PID=$(sshm "ps -o ppid= -p '${RELAY_PID:-0}' | tr -d ' '" || true)
+[ "$(sshm 'systemctl --user is-active tdarr-uid-relay.socket' || true)" = active ] || die "tdarr-uid-relay.socket is not active — the port is not held by systemd"
+case " $OWNER" in *" ${RELAY_PID} "*) ;; *) die "port :${SERVER_PORT} owned by pid '${OWNER}', not tdarr-uid-relay (${RELAY_PID}) — is 50a applied and tdarr-server restarted?" ;; esac
+for P in $OWNER; do
+  [ "$P" = "$RELAY_PID" ] || [ "$P" = "$MGR_PID" ] || die "port :${SERVER_PORT} also held by pid $P, which is neither the relay nor its systemd manager"
+done
+TCP_TDARR=$(sshm "ss -ltnpH | grep -c '\"Tdarr_' || true" || true)
+[ "${TCP_TDARR:-1}" = 0 ] || die "a Tdarr process still owns a TCP listener — is 50a applied and tdarr-server restarted?"
+MODE=$(sshm "stat -c %a ${SOCK_DIR}" || true)
+[ "$MODE" = 700 ] || die "tdarr socket directory mode '${MODE}', expected 700"
+
+LOOPBACK=$(sshm "curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:${SERVER_PORT}/api/v2/status" || true)
+[ "$LOOPBACK" = 200 ] || die "tdarr via the relay HTTP $LOOPBACK — check ~/.apps/tdarr/logs/relay.log"
+
+ROUTE=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' "https://${PUBLIC_HOST}/tdarr/api/v2/status" || true)
+[ "$ROUTE" != 200 ] || die "tdarr answers 200 on the public route"
+
+DIRECT=$(curl -s -m 8 -o /dev/null -w '%{http_code}' "http://${PUBLIC_HOST}:${SERVER_PORT}/api/v2/status" || true)
+[ "$DIRECT" != 200 ] || die "tdarr answers 200 on the public port"
+log_info "✓ tdarr on a 0700 unix socket, relay owns 127.0.0.1:${SERVER_PORT} (route HTTP $ROUTE, port HTTP $DIRECT)"
+
+log_info "Phase 27+28 complete — Tdarr Server + Node running. API/UI: 127.0.0.1:${SERVER_PORT} through tdarr-uid-relay (our uid only)"
 log_info "Phase 29-31 (library config + workflows + ops) stay operator-deferred — see docs/operator-deferred.md"

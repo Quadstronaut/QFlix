@@ -439,7 +439,92 @@ if [ -n "$TD_PORT" ]; then
   else
     record "tdarr-worker-patch" fail "patch missing — re-run 50-tdarr-install.sh"
   fi
+  # QFLX-96/97: Tdarr has no working auth, and every tenant shares our network
+  # namespace, so WHO CAN CONNECT is its only access control. Separate
+  # questions, because each failure looks fine to the others: was the file
+  # patched (a re-unzip reverts it), did the RUNNING process take it (no Tdarr
+  # TCP listener, the port held by the relay, a 0700 socket dir), does the
+  # relay actually refuse a foreign uid, and is a route back in nginx.
+  # (Record name kept from QFLX-96 so smoke history stays comparable.)
+  # -o | wc -l, not -c: servers.js is minified onto ONE line, and -c counts
+  # lines, so it reads 1 for the two markers 50a writes.
+  TD_BIND_MARK=$(sshm "grep -o QFLIX-UNIX-SOCKET ~/.apps/tdarr/Tdarr_Server/srcug/api/servers.js 2>/dev/null | wc -l" 2>/dev/null)
+  TD_BIND=$(sshm "ss -ltnH 'sport = :$TD_PORT' 2>/dev/null | awk '{print \$4}' | sort -u | tr '\n' ' '" 2>/dev/null)
+  TD_OWNER=$(sshm "ss -ltnpH 'sport = :$TD_PORT' 2>/dev/null | grep -oP 'pid=\K[0-9]+' | sort -u | tr '\n' ' '" 2>/dev/null)
+  TD_RELAY=$(sshm 'systemctl --user show -p MainPID --value tdarr-uid-relay.service 2>/dev/null' 2>/dev/null)
+  TD_MGR=$(sshm "ps -o ppid= -p '${TD_RELAY:-0}' 2>/dev/null | tr -d ' '" 2>/dev/null)
+  TD_SOCKU=$(sshm 'systemctl --user is-active tdarr-uid-relay.socket 2>/dev/null' 2>/dev/null)
+  TD_TCP=$(sshm "ss -ltnpH 2>/dev/null | grep -c '\"Tdarr_'" 2>/dev/null)
+  TD_MODE=$(sshm 'stat -c %a "/run/user/$(id -u)/qflix-tdarr" 2>/dev/null' 2>/dev/null)
+  # The port's fd is shared by the relay and the systemd manager holding it
+  # for tdarr-uid-relay.socket; any other holder is a squatter or Tdarr.
+  TD_OWNERS_OK=no
+  case " $TD_OWNER" in *" $TD_RELAY "*) TD_OWNERS_OK=yes ;; esac
+  for P in $TD_OWNER; do [ "$P" = "$TD_RELAY" ] || [ "$P" = "$TD_MGR" ] || TD_OWNERS_OK=no; done
+  if [ "${TD_BIND_MARK:-0}" -ge 2 ] && [ "$TD_BIND" = "127.0.0.1:$TD_PORT " ] \
+     && [ -n "$TD_RELAY" ] && [ "$TD_RELAY" != 0 ] && [ "$TD_OWNERS_OK" = yes ] && [ "$TD_SOCKU" = active ] \
+     && [ "${TD_TCP:-1}" = 0 ] && [ "$TD_MODE" = 700 ]; then
+    record "tdarr-loopback-bound" pass "Tdarr on a 0700 unix socket, no Tdarr TCP listener, 127.0.0.1:$TD_PORT held by tdarr-uid-relay"
+  else
+    record "tdarr-loopback-bound" fail "port '${TD_BIND:-none}' owner '${TD_OWNER:-?}' relay '${TD_RELAY:-?}' socket ${TD_SOCKU:-?} tdarr-tcp ${TD_TCP:-?} dir ${TD_MODE:-?} marker ${TD_BIND_MARK:-0} — re-run 50-tdarr-install.sh, then restart tdarr-server"
+  fi
+  # QFLX-97: the relay's uid gate, end to end on throwaway sockets: our uid is
+  # forwarded, a foreign uid and a failed kernel lookup are refused without
+  # ever reaching the upstream. No second account exists on this slot, so the
+  # foreign case is our own connection judged against a uid that is not ours.
+  TD_ST=$(sshm 'python3 ~/scripts/ops/tdarr-uid-relay.py --selftest 2>&1' 2>/dev/null)
+  TD_GATE=$(printf '%s\n' "$TD_ST" | grep -c '^PASS')
+  TD_GATE_FAIL=$(printf '%s\n' "$TD_ST" | grep '^FAIL' | head -1)
+  if [ "${TD_GATE:-0}" -ge 5 ] && [ -z "$TD_GATE_FAIL" ]; then
+    record "tdarr-relay-uid-gate" pass "own uid forwarded; foreign uid and lookup failure refused"
+  else
+    record "tdarr-relay-uid-gate" fail "${TD_GATE_FAIL:-selftest did not run} (${TD_GATE:-0}/5 pass)"
+  fi
+  # QFLX-96: the UI's socket.io namespace really answers. /webui lives on a
+  # second socket.io server attached to server2, which never binds while
+  # webUIPort == serverPort; the browser then gets "Invalid namespace" and every
+  # panel (Nodes, OS Mem, Libraries, Flows) stays empty while REST is fine. 18
+  # starts went by with nothing noticing, because nothing here spoke socket.io.
+  # This does what the browser does over engine.io v4 polling: open, CONNECT
+  # /webui, read the reply, close. 40/webui = connected, 44/webui = refused.
+  # Never CONNECTs /node: its register middleware has side effects.
+  TD_WEBUI=$(sshm "python3 - $TD_PORT" 2>/dev/null <<'PY'
+import json, sys, urllib.request
+base = "http://127.0.0.1:%s/socket.io/?EIO=4&transport=polling" % sys.argv[1]
+def rq(url, data=None):
+    hdr = {"Content-Type": "text/plain;charset=UTF-8"} if data else {}
+    with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=hdr), timeout=8) as r:
+        return r.read().decode("utf-8", "replace")
+try:
+    url = base + "&sid=" + json.loads(rq(base)[1:])["sid"]
+    rq(url, b"40/webui,")
+    reply = rq(url)
+    try:
+        rq(url, b"1")  # engine.io close: the server drops the socket now
+    except Exception:
+        pass
+except Exception as exc:
+    print("error-" + type(exc).__name__)
+    sys.exit(0)
+print("connected" if "40/webui," in reply else
+      "invalid-namespace" if "44/webui," in reply else "unexpected")
+PY
+)
+  case "$TD_WEBUI" in
+    connected) record "tdarr-webui-namespace" pass "/webui socket.io namespace connects" ;;
+    invalid-namespace) record "tdarr-webui-namespace" fail "/webui Invalid namespace — UI panels empty; re-run 50-tdarr-install.sh, then restart tdarr-server" ;;
+    *) record "tdarr-webui-namespace" fail "/webui handshake ${TD_WEBUI:-no answer}" ;;
+  esac
+  TD_ROUTE=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' "https://${PUBLIC_HOST}/tdarr/api/v2/status" 2>/dev/null)
+  case "$TD_ROUTE" in
+    401|403|404) record "tdarr-no-public-route" pass "public /tdarr/ denied (HTTP $TD_ROUTE)" ;;
+    *)           record "tdarr-no-public-route" fail "public /tdarr/ HTTP ${TD_ROUTE:-none}, expected a denial" ;;
+  esac
 else
+  record "tdarr-loopback-bound" skip "no server_port"
+  record "tdarr-relay-uid-gate" skip "no server_port"
+  record "tdarr-webui-namespace" skip "no server_port"
+  record "tdarr-no-public-route" skip "no server_port"
   record "tdarr-up" skip "no server_port"
   record "tdarr-node-registered" skip "no server_port"
   record "tdarr-flow-engaged" skip "no server_port"
@@ -924,24 +1009,8 @@ else
   done
 fi
 
-# 16. Release-tag freshness — reminder when Manitoba's master has drifted
-# >30 days from the last cut, so the soak rhythm doesn't atrophy. Customer
-# nodes pin to release-* tags (see docs/release-promotion.md); if no fresh
-# tags exist, customers can't catch the latest stable.
-echo "16. Release-tag freshness"
-LAST_TAG=$(git -C "$HERE/.." tag --list 'release-*' --sort=-v:refname 2>/dev/null | head -n1 || true)
-if [ -z "$LAST_TAG" ]; then
-  record "release-tag-fresh" fail "no release-* tags exist; cut one with scripts/ops/cut-release.sh"
-else
-  LAST_TAG_TIME=$(git -C "$HERE/.." log -1 --format=%ct "$LAST_TAG" 2>/dev/null || echo 0)
-  NOW=$(date +%s)
-  AGE_DAYS=$(( (NOW - LAST_TAG_TIME) / 86400 ))
-  if [ "$AGE_DAYS" -le 30 ]; then
-    record "release-tag-fresh" pass "$LAST_TAG is $AGE_DAYS day(s) old"
-  else
-    record "release-tag-fresh" fail "$LAST_TAG is $AGE_DAYS day(s) old (>30); cut a new tag"
-  fi
-fi
+# (Check 16 "release-tag-fresh" retired 2026-11-11, QFLX-102: no customer
+# node consumes release-* tags yet. See docs/release-promotion.md.)
 
 # Summary
 echo

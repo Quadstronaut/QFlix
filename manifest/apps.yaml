@@ -23,9 +23,62 @@ kuma_external_monitors:
   # self-pushing janitors so drift audit + bootstrap cover it. See that dict
   # for why the monitor's literal (now cosmetically stale) name is kept.
 
+# QFLX-123 (2026-11-11): the MEMBER-FACING set - the ONLY signals that page
+# Discord immediately. Operator: "qflix to basically be silent and stable, with
+# weekly notifications and checks." Every other monitor keeps running, keeps its
+# Kuma state and its auto-heal (run by the PUSHER after three failed probes -
+# the Kuma "auto-heal webhook", channel 2, is attached but has never received a
+# POST: the Kuma container cannot reach the maint daemon), and rolls into the
+# Monday summary instead of paging: notify() calls via
+# ~/.opt/maint/weekly-events.jsonl, Kuma DOWN edges read straight from kuma.db
+# by the weekly REA run.
+#
+# Keys are Kuma monitor names. The same names gate every Discord path:
+#   - Kuma channel 1 ("Mission Control - QFlix") is attached to EXACTLY these by
+#     bootstrap-kuma-monitors.py; channel 2 (auto-heal) stays on every monitor.
+#     qflix-audit-live.py L-09 flags drift in either direction.
+#   - lib.notify.notify(..., source=<name>) pages only for a name listed here
+#     (recovery escalations tag the app's monitor; the pusher's storm page tags
+#     "QFlix Fleet"; the entitlement tripwire tags "QFlix Entitlement Gate").
+# Rule for adding one: members would notice within the hour. Unsure = NOT
+# member-facing. One line of reason each; the loader rejects an empty one.
+paging:
+  "Plex": "server down = no member can stream anything"
+  "Canary Plex Playback": "real playback of the worst-case movie fails = member plays fail while Plex /identity stays green (the 26-day incident)"
+  "Seerr": "request portal down = members cannot request or see request status"
+  "Canary Movie": "end-to-end movie request pipeline broken = member requests never arrive"
+  "Canary Anime": "end-to-end anime request pipeline broken = member requests never arrive"
+  "QFlix Dashboard": "homepage down = members lose the front door to every service"
+  "Canary Mobile-UX": "homepage broken on phones = most members' front door is broken"
+  "Canary Dash Asset Integrity": "dashboard shell 404s its assets = blank homepage while /healthz stays green (2026-07-29, 22h)"
+  "Canary Quota": "goes DOWN only at >=90% (critical, autonomous reclaim fired) or >=98% (operator intervention); at 100% every app stops writing and members see 'apps won't load' (2026-05-21)"
+  "QFlix Entitlement Gate": "gate failed or stopped = paying members are not provisioned and the blast-radius tripwire may be refusing reductions"
+  "Manitoba Pusher": "pusher dead-man = every app monitor is blind at once; the total-outage signal"
+  "QFlix Fleet": "correlated storm aggregate = many apps down together; members notice"
+  "Canary REA Liveness": "dead-man of the weekly summary itself; without it a dead weekly audit tells nobody"
+
 apps:
 
-  # --- UCC apps (managed by Ultra.cc app-<slug> commands) ---
+  # --- Media-stack apps (born as Ultra.cc app-<slug> installs; every one
+  #     below except plex now runs as class: systemd, so each entry's class:
+  #     line, not this header, says what manages it) ---
+
+  # QFLX-56 (2026-11-11): `ucc_uninstalled: <date>` marks a converted app whose
+  # dormant UCC app was REMOVED with scripts/ops/ucc-uninstall.sh (backup in
+  # ~/.opt/maint/ucc-uninstall/, `app-<slug> uninstall --keep-config`). It
+  # supersedes each entry's "UCC container stays installed and DORMANT as the
+  # rollback target (I-8)" line: there is no UCC rollback target any more; the
+  # restore path is the backup tarball. `ucc_dormant: true` and `ucc_slug` STAY
+  # on purpose: every routine reader of them is a fail-closed refusal (appctl/
+  # lifecycle route start/stop/restart/upgrade to the native unit, never to
+  # app-<slug>; app-upgrade-all skips it). The one exception is the explicit
+  # `appctl stop-dormant <app>` (QFLX-55, driven by lib/dormant_stop.py), which
+  # still sends `app-<slug> stop` to put a resurrected container back to sleep,
+  # and refuses (exit 2) when app-<slug> is no longer installed. Runtime
+  # parity keeps scanning for a container on ~/.apps/<slug>, so a panel
+  # reinstall or migration that resurrects one is still caught. Not yet
+  # uninstalled: seerr (vhost owned by the UCC app) and qbittorrent (the panel
+  # app shares the LIVE profile; see docs/ucc-uninstall-runbook.md).
 
   sonarr:
     # QFLX-32 (UCC divorce A8): converted to the native Sonarr v4 linux-x64 build
@@ -48,6 +101,7 @@ apps:
     unit: qflix-sonarr.service
     ucc_slug: sonarr
     ucc_dormant: true
+    ucc_uninstalled: "2026-11-11"   # QFLX-56: dormant UCC app removed, config kept
     kuma_monitor: "Sonarr"
     health:
       kind: http_api
@@ -95,6 +149,7 @@ apps:
     unit: qflix-sonarr2.service
     ucc_slug: sonarr2
     ucc_dormant: true
+    ucc_uninstalled: "2026-11-11"   # QFLX-56: dormant UCC app removed, config kept
     kuma_monitor: "Sonarr Anime"
     health:
       kind: http_api
@@ -142,6 +197,7 @@ apps:
     unit: qflix-radarr.service
     ucc_slug: radarr
     ucc_dormant: true
+    ucc_uninstalled: "2026-11-11"   # QFLX-56: dormant UCC app removed, config kept
     kuma_monitor: "Radarr"
     health:
       kind: http_api
@@ -190,6 +246,7 @@ apps:
     unit: qflix-radarr2.service
     ucc_slug: radarr2
     ucc_dormant: true
+    ucc_uninstalled: "2026-11-11"   # QFLX-56: dormant UCC app removed, config kept
     kuma_monitor: "Radarr 2"
     health:
       kind: http_api
@@ -236,6 +293,7 @@ apps:
     unit: qflix-prowlarr.service
     ucc_slug: prowlarr
     ucc_dormant: true
+    ucc_uninstalled: "2026-11-11"   # QFLX-56: dormant UCC app removed, config kept
     kuma_monitor: "Prowlarr"
     health:
       kind: http_api
@@ -278,6 +336,7 @@ apps:
     unit: qflix-bazarr.service
     ucc_slug: bazarr
     ucc_dormant: true
+    ucc_uninstalled: "2026-11-11"   # QFLX-56: dormant UCC app removed, config kept
     kuma_monitor: "Bazarr"
     health:
       kind: http_api
@@ -390,7 +449,9 @@ apps:
     # pinned portable Node 22 as qflix-seerr.service by scripts/configure/311-
     # native-seerr-install.sh (versions.env SEERR_* + sha256 in the installer).
     # Data in place: CONFIG_DIRECTORY=~/.apps/seerr. All three recorded
-    # listeners are reproduced by the --require preload (SEERR_LISTEN).
+    # listeners are reproduced by the --require preload (SEERR_LISTEN). A
+    # second preload (QFLX-111, seerr-sqlite-sync.cjs) sets PRAGMA
+    # synchronous=NORMAL: upstream's WAL+FULL fsynced every session touch.
     # The UCC seerr app is DORMANT FOREVER, never uninstalled: it owns the
     # seerr-<slot> vhost (I-8). The swap pauses the entitlement gate by parking
     # its execute.conf drop-in (I-13), reinstalled by --finish / --rollback.
@@ -446,6 +507,7 @@ apps:
     unit: qflix-tautulli.service
     ucc_slug: tautulli
     ucc_dormant: true
+    ucc_uninstalled: "2026-11-11"   # QFLX-56: dormant UCC app removed, config kept
     kuma_monitor: "Tautulli"
     health:
       kind: http_root
@@ -512,6 +574,8 @@ apps:
     # SvelteKit board that replaced Homarr at the public root 2026-06-27.
     # adapter-node on loopback; NODE_OPTIONS=--disable-wasm-trap-handler required
     # (see node-ultracc-wasm-fix). /healthz is a plain 200 liveness route.
+    # Runtime: its own pinned Node 22 (~/.apps/qflix-dash/bin/node, versions.env
+    # QFLIX_DASH_NODE_VERSION; QFLX-93), installed by 90-qflix-dash-install.sh.
     health:
       kind: http_root
       port_secret: qflix-dash.port
@@ -563,6 +627,7 @@ apps:
     unit: qflix-sabnzbd.service
     ucc_slug: sabnzbd
     ucc_dormant: true
+    ucc_uninstalled: "2026-11-11"   # QFLX-56: dormant UCC app removed, config kept
     kuma_monitor: "SABnzbd"
     health:
       kind: http_root
@@ -618,6 +683,7 @@ apps:
     unit: qflix-unpackerr.service
     ucc_slug: unpackerr
     ucc_dormant: true
+    ucc_uninstalled: "2026-11-11"   # QFLX-56: dormant UCC app removed, config kept
     kuma_monitor: "Unpackerr"
     health:
       kind: process_pattern
@@ -659,6 +725,7 @@ apps:
     unit: qflix-postgres.service
     ucc_slug: postgres
     ucc_dormant: true
+    ucc_uninstalled: "2026-11-11"   # QFLX-56: dormant UCC app removed, config kept
     native_dir: pg-native
     kuma_monitor: "Postgres"
     health:
@@ -702,6 +769,9 @@ apps:
     class: systemd
     unit: tdarr-server.service
     kuma_monitor: "Tdarr"
+    # QFLX-97: the probe below hits 127.0.0.1:<serverPort>, which is
+    # tdarr-uid-relay, not Tdarr: Tdarr itself listens only on a unix socket
+    # in a 0700 dir. Same address, same answer, and a dead relay reds here too.
     health:
       kind: http_api
       path_template: "/api/v2/status"
@@ -711,11 +781,28 @@ apps:
       kind: zip_swap
       url_template: "https://storage.tdarr.io/versions/{version}/linux_x64/Tdarr_Server.zip"
       target_dir: "~/.apps/tdarr/Tdarr_Server"
+      # QFLX-96: the unzip restores the vendor servers.js and mainApi.js, and
+      # the restart that follows would put Tdarr (no working auth) back on the
+      # wildcard with the UI broken, while the loopback /api/v2/status health
+      # probe still passed and recorded "upgraded ok". 50a re-patches before
+      # that restart, on every path through zip_swap: upgrade, same-version
+      # reinstall, downgrade, rollback. It exits 1 on a layout it does not
+      # recognise, which fails the step BEFORE the restart. Shipped to the box
+      # by 240-maintenance-install.sh.
+      # QFLX-97: 50a now moves Tdarr onto a unix socket, so the restart that
+      # follows leaves 127.0.0.1:<serverPort> to tdarr-uid-relay (its .socket
+      # unit holds the port, the .service forwards). The second step makes
+      # sure both are there: a missing unit fails the upgrade before the
+      # restart, instead of after it with Tdarr reachable by nobody. (The relay
+      # is not part of the vendor tree, so the unzip never touches it.)
+      post_steps:
+        - "python3 ~/scripts/configure/50a-tdarr-server-loopback.py"
+        - "systemctl --user start tdarr-uid-relay.socket tdarr-uid-relay.service"
       version_pin:
         source: versions.env
         key: TDARR_VERSION
         max: "2.17.01"
-        max_reason: "GLIBC 2.34 required, host has 2.31"
+        max_reason: "upgrade target must be 2.91.01+ (2.18-2.90 auth gate bypassable); own project, QFLX-97"
 
   tdarr-node:
     class: systemd
@@ -785,7 +872,7 @@ apps:
         source: versions.env
         key: TDARR_VERSION
         max: "2.17.01"
-        max_reason: "GLIBC 2.34 required, host has 2.31"
+        max_reason: "upgrade target must be 2.91.01+ (2.18-2.90 auth gate bypassable); own project, QFLX-97"
 
   # --- cron apps (timer-driven, no lifecycle start/stop) ---
 
@@ -979,7 +1066,7 @@ canaries:
     # 2h early on 2026-10-10), and no duplicate (app,_time,_msg) group in 24h
     # (the exactly-once guarantee of the ingest cursors). Names offending
     # apps, never log text. Own timer + own Kuma push monitor (born mute:
-    # wire channels 1+2 after bootstrap).
+    # bootstrap wires channel 2; channel 1 only if listed under paging:).
     kuma_monitor: "Canary VLogs Time Integrity"
     script: "scripts/canaries/vlogs-time-integrity.sh"
     schedule: "hourly"
@@ -1173,6 +1260,26 @@ canaries:
     # clock, so "Tdarr Node" already owns that direction.
     kuma_monitor: "Canary Tdarr Throttle Integrity"
     script: "scripts/canaries/tdarr-throttle-integrity.sh"
+    schedule: "hourly"
+  tdarr-loopback-bind:
+    # QFLX-96, reshaped by QFLX-97. Tdarr 2.17.01 has no working auth, and
+    # every tenant on this slot shares our network namespace, so ANY TCP
+    # listener of Tdarr's is reachable by ~150 other uids. Tdarr now listens
+    # on a unix socket in a 0700 dir (50a) and tdarr-uid-relay owns
+    # 127.0.0.1:<serverPort>, forwarding only our uid (50d). Asserts: the
+    # port's only listener is the relay's MainPID, no Tdarr process owns TCP,
+    # the socket dir is ours and 0700, both patch markers are present, the
+    # RUNNING relay's heartbeat is fresh / allows only our uid / passed its
+    # kernel-lookup selftest / runs the code on disk, and that code refuses a
+    # foreign uid (--selftest). The "Tdarr" probe goes THROUGH the relay, so
+    # it reds on a dead relay within minutes, but cannot say why; this does.
+    # Hourly is enough: tdarr-uid-relay.socket keeps the port held by systemd
+    # while the relay is down, so a dead relay is an outage, not an opening
+    # (and every 15-minute phase collides with an hourly timer). Detect-only:
+    # re-patching and restarting here would fold an install step into a check
+    # (compartmentalize); heartbeat-tdarr-server.sh restarts a dead relay.
+    kuma_monitor: "Canary Tdarr Loopback Bind"
+    script: "scripts/canaries/tdarr-loopback-bind.sh"
     schedule: "hourly"
   bazarr-ingest:
     # Added 2026-08-06. Both Bazarr instances hold a language profile their
@@ -1825,7 +1932,9 @@ canaries:
     # weeks. The canary checks the CAUSE (settings) before the SYMPTOM
     # (coverage) for exactly that reason.
     #
-    # Floor is a percentage (default 55%, today's value 62.2%) rather than
+    # Floor is a percentage (default 33%, PROVISIONAL: operator-set 2026-11-11
+    # down from 55%, QFLX-105 -- the library is ephemeral, the right number is
+    # not known yet, 55 was clearly wrong; revisit) rather than
     # plex-unmatched's count-with-grace, because an episode without an intro
     # marker is frequently not a defect -- reality, talk and documentary shows
     # have no recurring title sequence and Plex cannot mark what does not
@@ -1877,11 +1986,14 @@ canaries:
     # accurate, actionable reason every hour. Preferably land the writer first
     # and deploy into a green state.
     #
-    # Threshold is measured, not guessed. REA is ONLOGON-triggered on a personal
-    # PC, so 71 real inter-run gaps: max 275 h, p95 102 h. False fires over that
-    # history — 72 h: 6, 168 h: 1, 336 h: 0. Default cap is 336 h, which makes
-    # the AGE predicate slow (up to two weeks) and honest; the VERDICT predicate
-    # is the fast one and reds the same hour REA records a failure. An
+    # Threshold follows the cadence. Since 2026-11-11 (QFLX-110) REA is WEEKLY:
+    # Monday 12:00 workstation-local (after the 11:00-15:00 UTC maintenance
+    # window), hourly retries to midnight until one run lands a verdict. Cap is
+    # 360 h = one missed weekly run + a day of drift (336 h sat exactly on two
+    # gaps and would flap); the older ONLOGON history (max gap 275 h) clears it
+    # too. The AGE predicate is slow and honest; the VERDICT predicate is the
+    # fast one — REA now also rewrites the heartbeat with its OWN verdict at the
+    # end of a run that reached the box, so a failure reds that hour. An
     # unrecognised outcome token fails CLOSED (exit 2), because a watchdog that
     # green-lights vocabulary it does not understand is not a watchdog.
     kuma_monitor: "Canary REA Liveness"
@@ -1930,8 +2042,22 @@ canaries:
     # server tag from the status endpoint and the client tag from the literal
     # compared against `.commitTag` in .next/static, and reds on any
     # difference. Unreadable either side = exit 2, never green. Read-only.
-    # Own timer + own Kuma push monitor (born mute: wire channels 1+2 after
-    # bootstrap).
+    # Own timer + own Kuma push monitor (born mute: bootstrap wires channel 2;
+    # channel 1 only if listed under paging:).
     kuma_monitor: "Canary Seerr Commit Tag"
     script: "scripts/canaries/seerr-commit-tag.sh"
     schedule: "every-6h"
+  kuma-push-stall:
+    # QFLX-104. Kuma's built-in clear-old-data job (cron 14 03 * * *) blocks
+    # /api/push for ~70s nightly; the pusher records each stall to
+    # kuma-push-stalls.jsonl. This reads that ledger and reds when a stall
+    # reaches 120s (a 90s push monitor with maxretries=2 / retry 60s goes DOWN
+    # after ~210s of silence, pusher cadence ~65s) or one is still open past
+    # the budget. Green still reports the trend (stalls24h / max) so the
+    # nightly stall is visible without paging. Absent ledger is green only if
+    # the state dir is readable (earned suppression). Read-only, own timer +
+    # own Kuma push monitor (born mute: bootstrap wires channel 2; channel 1
+    # only if listed under paging:).
+    kuma_monitor: "Canary Kuma Push Stall"
+    script: "scripts/canaries/kuma-push-stall.sh"
+    schedule: "hourly"

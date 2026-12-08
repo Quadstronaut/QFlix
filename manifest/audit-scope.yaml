@@ -70,7 +70,7 @@ surfaces:
     enumerability: LIVE ONLY
     note: >-
       Deployed unit files, live Kuma monitor set, secret existence and modes,
-      push tokens, quota, thread ceiling, stale-green pushers. Classes L-01..L-07 in
+      push tokens, quota, thread ceiling, stale-green pushers, Kuma channel wiring. Classes L-01..L-09 in
       manifest/defect-classes.yaml. Offline detectors CANNOT see this and do
       not pretend to.
     live_detector: scripts/maint/qflix-audit-live.py
@@ -433,8 +433,11 @@ residuals:
     # described above is real.
     # Reviewed 2026-10-27: still true, bounded by cadence. audit-live timer
     # Result=success 2026-10-27 02:16Z. Lapsed again at 31 days (audit exit 2).
-    last_reviewed: 2026-10-27
-    residual: Live box drift between audit runs (L-01..L-07). Bounded only by cadence.
+    # Reviewed 2026-11-11: still true, bounded by cadence. audit-live service
+    # Result=success ExecMainStatus=0, last exit 2026-11-11 02:17Z; audit-live
+    # and audit timers both scheduled with next runs. Read-only, QFLX-101.
+    last_reviewed: 2026-11-11
+    residual: Live box drift between audit runs (L-01..L-09). Bounded only by cadence.
   - id: R3
     owner: operator
     review_cadence_days: 90
@@ -480,7 +483,10 @@ residuals:
     # 18:40Z; assertion still unbuilt; residual stays open.
     # Reviewed 2026-10-27: unchanged. Last master run success 2026-10-26
     # 19:52Z; assertion still unbuilt; residual stays open.
-    last_reviewed: 2026-10-27
+    # Reviewed 2026-11-11: unchanged. Last completed master tests.yml run success
+    # 2026-11-11 04:11Z (run 42957637826); assertion still unbuilt; residual
+    # stays open (QFLX-101).
+    last_reviewed: 2026-11-11
     residual: >-
       CI itself. The last-successful-run-age assertion is NOT implemented (it
       needs network + a token; this regime is offline by construction).
@@ -495,7 +501,13 @@ residuals:
   - id: R-WORKSTATION-SCHEDULED-TASKS
     owner: operator
     review_cadence_days: 90
-    last_reviewed: 2026-08-03
+    # Reviewed 2026-11-02: both tasks Ready, enabled, hourly, 0 missed. REA last
+    # ok verdict 18:09 -07:00 (conhost rc says nothing; audit.log does); backup
+    # receipt status=ok 02:05Z, 0 problems. Lapsed at 91d (audit exit 2). Stays
+    # open: REA's hard dependency \QFlix\Manitoba SSH Tunnel is unnamed here and
+    # can show Running with no listener; TaskScheduler/Operational log is off;
+    # \Archangel\Shield\Shield-Maintenance (not QFlix) has failed since 09-15.
+    last_reviewed: 2026-11-02
     residual: >-
       The Windows scheduled tasks behind the workstation half of the system.
       Their existence, schedule and enabled-state are live registry state, and a
@@ -511,6 +523,49 @@ residuals:
       `backup-untracked.ps1 -VerifyOnly` fails on a receipt older than 48h, so
       anything that asks — including tests/local-llm/test-backup-untracked.ps1
       on this workstation — sees the staleness.
+  - id: R-TDARR-COTENANT-LOOPBACK
+    owner: operator
+    review_cadence_days: 30
+    # Registered 2026-11-02 (QFLX-96 review F3). Measured that day: the slot
+    # shares the host network namespace with every tenant (148 listening uids,
+    # 947 loopback listeners across 110 uids, 109 of them not ours), and Tdarr
+    # answered keyless on 127.0.0.1.
+    # NARROWED 2026-11-03 (QFLX-97): Tdarr has no TCP listener any more. It
+    # listens on a unix socket in /run/user/<uid>/qflix-tdarr (0700), and
+    # tdarr-uid-relay owns 127.0.0.1:<serverPort>, forwarding only peers that
+    # NETLINK_SOCK_DIAG attributes to our uid (fail closed on any lookup
+    # error). Proved live: our uid passes, the relay refuses our own real
+    # connection when told our uid is foreign, and the kernel reports another
+    # tenant's socket with that tenant's uid. The port is held by
+    # tdarr-uid-relay.socket (systemd), not by the relay process. Canary
+    # tdarr-loopback-bind asserts the model hourly.
+    last_reviewed: 2026-11-03
+    residual: >-
+      Tdarr 2.17.01 still has no working auth; only WHO CAN CONNECT protects
+      it. Since QFLX-97 a co-tenant can no longer connect: Tdarr is on a 0700
+      unix socket and the only TCP door, tdarr-uid-relay, forwards our uid
+      alone, with the port held by the systemd user manager
+      (tdarr-uid-relay.socket) so a relay crash or restart never frees it.
+      What REMAINS: (1) a squatter. A tenant who binds the port before our
+      socket unit does (a box reboot or user-manager restart before
+      sockets.target, or the 50-tdarr-install.sh handover between `stop
+      tdarr-server` and `start tdarr-uid-relay.socket`) keeps it for as long
+      as they like, because the socket unit then FAILS. Since the PR #131
+      review the Tdarr Node REQUIRES that socket, so it does not start and
+      cannot be handed the squatter's flows (with the original Wants= it
+      started anyway and ran them as our uid; reproduced under user systemd).
+      What a winning squatter still gets: a Tdarr outage that lasts until
+      they let go ("Tdarr", "Tdarr Node" and the canary go red), and every
+      script or probe that calls 127.0.0.1:<port> (the pusher probe, the
+      canaries, 50b, the janitors) talking to them instead of Tdarr. Closing
+      it fully needs the port held from before any tenant can run, or a
+      server identity check our clients do not have. (2) Availability: a tenant can
+      flood the relay with connections it refuses; denial of service only.
+      (3) Every process running as OUR uid is trusted by design, so a
+      compromise of any of our apps reaches Tdarr. A Tdarr with a working
+      auth gate (2.91.01+) would cover (1) and (3); that upgrade is its own
+      project (QFLX-97 item 4; the box runs glibc 2.41, so GLIBC is not the
+      blocker).
   - id: R-WORKSTATION-OLLAMA-SERVICE
     owner: operator
     review_cadence_days: 90
