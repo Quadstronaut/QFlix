@@ -436,7 +436,10 @@ residuals:
     # Reviewed 2026-11-11: still true, bounded by cadence. audit-live service
     # Result=success ExecMainStatus=0, last exit 2026-11-11 02:17Z; audit-live
     # and audit timers both scheduled with next runs. Read-only, QFLX-101.
-    last_reviewed: 2026-11-11
+    # Reviewed 2026-12-08: still true, bounded by cadence. audit-live service
+    # Result=success ExecMainStatus=0, last exit 2026-12-08 02:49Z; audit and
+    # audit-live timers both scheduled. Read-only.
+    last_reviewed: 2026-12-08
     residual: Live box drift between audit runs (L-01..L-09). Bounded only by cadence.
   - id: R3
     owner: operator
@@ -486,7 +489,10 @@ residuals:
     # Reviewed 2026-11-11: unchanged. Last completed master tests.yml run success
     # 2026-11-11 04:11Z (run 42957637826); assertion still unbuilt; residual
     # stays open (QFLX-101).
-    last_reviewed: 2026-11-11
+    # Reviewed 2026-12-08: unchanged. Last completed master tests.yml run success
+    # 2026-12-03 22:49Z (run 47221330622); assertion still unbuilt; residual
+    # stays open.
+    last_reviewed: 2026-12-08
     residual: >-
       CI itself. The last-successful-run-age assertion is NOT implemented (it
       needs network + a token; this regime is offline by construction).
@@ -539,7 +545,11 @@ residuals:
     # tenant's socket with that tenant's uid. The port is held by
     # tdarr-uid-relay.socket (systemd), not by the relay process. Canary
     # tdarr-loopback-bind asserts the model hourly.
-    last_reviewed: 2026-11-03
+    # Reviewed 2026-12-08: unchanged, residual stays open. Read-only on the box:
+    # tdarr-server, tdarr-node, tdarr-uid-relay.service and .socket active;
+    # canary tdarr-loopback-bind Result=success ExecMainStatus=0; Tdarr is still
+    # 2.17.01 (no auth gate), so (1)-(3) below still hold.  Lapsed at 35 days.
+    last_reviewed: 2026-12-08
     residual: >-
       Tdarr 2.17.01 still has no working auth; only WHO CAN CONNECT protects
       it. Since QFLX-97 a co-tenant can no longer connect: Tdarr is on a 0700
