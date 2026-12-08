@@ -459,7 +459,12 @@ residuals:
     # S1 subject matter and its 519-case suite runs on every hosted runner
     # instead of skipping. What is left is scripts/manitoba-tunnel.ps1 alone,
     # which genuinely does carry the real FQDN and stays out of a public repo.
-    last_reviewed: 2026-09-27
+    # Reviewed 2026-12-08: still true, scope unchanged. S2 has one member,
+    # scripts/manitoba-tunnel.ps1, still gitignored and untracked. Backup
+    # verifier (backup-untracked.ps1 -VerifyOnly) exit 0: members=1 problems=0;
+    # hourly task \Archangel\Backups\QFlix-Untracked-Backup last result 0.
+    # Read-only, QFLX-101. Reviewed 19 days early so it cannot lapse unattended.
+    last_reviewed: 2026-12-08
     residual: >-
       S2 untracked file bodies — only their extracted policy is guarded by CI.
       A body edit that does not touch policy is still invisible to a detector.
