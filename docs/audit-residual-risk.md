@@ -13,6 +13,21 @@ whose first cell is its id, and every row's `last_reviewed` must be inside its
 cadence. A missing row or a lapsed review is a **REGIME INTEGRITY** failure
 (`qflix-audit` exit **2**), not a finding — see `docs/audit-regime.md`.
 
+**Before a review lapses (QFLX-95).** From six days before the first failing
+run, the audit prints `RESIDUAL REVIEWS DUE SOON` and adds `due_soon=` to its Kuma message.
+Since 2026-12-08 the box's daily timer run also posts one Discord reminder with
+an operator @mention when the first failing run is **5 days** away and again
+when it is **tomorrow**, naming each review and the date it starts failing. That
+is two posts per review, not one a day (a manual start of the unit on a ping
+day posts again). Only a run with `--push-kuma` posts, which is the timer run:
+CI and a plain hand-run never do. A run that is already exit 2 for another
+reason posts no reminder. The reminder is the one deliberate exception to quiet
+paging (`qflix-audit.py:_post_discord`): a lapse blocks every merge, and the
+warning used to sit only in a monitor that was still UP, so
+`R-TDARR-COTENANT-LOOPBACK` lapsed unseen on 2026-12-04. To renew: review the
+row, then set `last_reviewed` in `manifest/audit-scope.yaml` and in the table
+below.
+
 ---
 
 ## The seven permanent residuals

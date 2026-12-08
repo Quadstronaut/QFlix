@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-08 - Residual reviews: Discord reminder before a lapse (QFLX-95)
+
+`R-TDARR-COTENANT-LOOPBACK` lapsed on 2026-12-04. The box audit failed four
+daily runs and the `audit` check blocked every PR until the review was renewed
+(#168). The five-day warning from QFLX-95 did print, but only in the audit's own
+output and in the Kuma message of a monitor that was still UP, so nobody saw it.
+
+- **Reminder.** The daily timer run now posts one Discord message with an
+  operator @mention when the first failing run is 5 days away and again when it
+  is tomorrow. It names each review and the date it starts failing. Operator
+  decision, 2026-12-08.
+- **Quiet paging is unchanged.** The reminder is posted by the audit script
+  itself (`qflix-audit.py`, which runs from the git checkout), so no deployed
+  file changes and `lib.notify` still pages only for member-facing monitors.
+  Runs without `--push-kuma` (CI, hand-runs) never post.
+- **Reviews renewed.** `R-TDARR-COTENANT-LOOPBACK`, `R2`, `R5` (#168), and `R4`
+  early plus the docs-only row `R7` (#169).
+
 ## 2026-11-26 - Weekly audit: held finding dismissed, roll-up headline fixed (QFLX-126)
 
 The held single-model finding (radarr http2-stream-reset) is the same vendor-feed

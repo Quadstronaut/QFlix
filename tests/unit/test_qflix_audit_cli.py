@@ -268,12 +268,157 @@ def test_due_soon_is_printed_and_pushed_but_stays_up(cli, tmp_path, monkeypatch,
                         lambda scope, today: [("R2", 3), ("R5", 3)])
     pushed = []
     monkeypatch.setattr(cli, "_push_kuma", lambda st, msg: pushed.append((st, msg)))
+    # 3d is not a ping day, but never leave the real poster reachable from a test.
+    monkeypatch.setattr(cli, "_post_discord", lambda text: "")
     code = cli.main(["--root", REPO_ROOT, "--push-kuma"])
     out = capsys.readouterr().out
     assert code == 0
     assert "RESIDUAL REVIEWS DUE SOON" in out and "R2(3d),R5(3d)" in out
     assert pushed and pushed[0][0] == "up"
     assert pushed[0][1].endswith(" due_soon=R2(3d),R5(3d)")
+
+
+def _run_with_due(cli, tmp_path, monkeypatch, due, argv):
+    """Run the CLI with a faked due-soon list; return the Discord texts posted."""
+    monkeypatch.setenv("QFLIX_AUDIT_LOG_DIR", str(tmp_path / "auditlog"))
+    monkeypatch.setattr(cli, "residual_reviews_due_soon", lambda scope, today: due)
+    monkeypatch.setattr(cli, "_push_kuma", lambda st, msg: None)
+    posted = []
+    monkeypatch.setattr(cli, "_post_discord", lambda text: posted.append(text) or "")
+    code = cli.main(["--root", REPO_ROOT, "--today", "2027-01-03"] + argv)
+    return code, posted
+
+
+@pytest.mark.parametrize("days_left", [4, 0])
+def test_due_soon_pings_discord_on_the_two_ping_days(cli, tmp_path, monkeypatch,
+                                                     capsys, days_left):
+    """QFLX-95 (operator 2026-12-08): 5 days and 1 day before the first failing
+    run, the box's timer run posts one Discord reminder."""
+    code, posted = _run_with_due(cli, tmp_path, monkeypatch,
+                                 [("R2", days_left), ("R6", 3)], ["--push-kuma"])
+    capsys.readouterr()
+    assert code == 0, "a reminder must never change the exit code"
+    assert len(posted) == 1
+    text = posted[0]
+    assert "R2" in text and "R6" not in text, "only reviews on a ping day are named"
+    fails = _dt.date(2027, 1, 3) + _dt.timedelta(days=days_left + 1)
+    assert fails.isoformat() in text
+    assert ("(tomorrow)" if days_left == 0 else "(in 5 days)") in text
+    assert "manifest/audit-scope.yaml" in text
+    log = (tmp_path / "auditlog" / "qflix-audit.log").read_text(encoding="utf-8")
+    assert "due-soon-ping sent reviews=R2" in log
+
+
+@pytest.mark.parametrize("days_left", [5, 3, 2, 1])
+def test_due_soon_stays_quiet_on_the_other_days(cli, tmp_path, monkeypatch,
+                                                capsys, days_left):
+    """Two pings per review, not one per day (QFLX-123: QFlix is quiet)."""
+    _, posted = _run_with_due(cli, tmp_path, monkeypatch,
+                              [("R2", days_left)], ["--push-kuma"])
+    capsys.readouterr()
+    assert posted == []
+
+
+def test_due_soon_never_pings_without_push_kuma(cli, tmp_path, monkeypatch, capsys):
+    """Only the box timer passes --push-kuma. CI and a hand-run must not post."""
+    _, posted = _run_with_due(cli, tmp_path, monkeypatch, [("R2", 0)], [])
+    capsys.readouterr()
+    assert posted == []
+
+
+def test_an_undelivered_ping_is_reported_and_does_not_fail_the_audit(
+        cli, tmp_path, monkeypatch, capsys):
+    """The auditor must not be an instance of C-09: a reminder that could not
+    be sent says so on stderr and in the durable log; the result is unchanged."""
+    monkeypatch.setenv("QFLIX_AUDIT_LOG_DIR", str(tmp_path / "auditlog"))
+    monkeypatch.setattr(cli, "residual_reviews_due_soon",
+                        lambda scope, today: [("R2", 0)])
+    monkeypatch.setattr(cli, "_push_kuma", lambda st, msg: None)
+    monkeypatch.setattr(cli, "_post_discord", lambda text: "http 403")
+    code = cli.main(["--root", REPO_ROOT, "--push-kuma"])
+    assert code == 0
+    err = capsys.readouterr().err
+    assert "due-soon Discord ping was NOT delivered: http 403 (reviews: R2)" in err
+    log = (tmp_path / "auditlog" / "qflix-audit.log").read_text(encoding="utf-8")
+    assert "due-soon-ping FAILED (http 403) reviews=R2" in log
+
+
+class _FakeResponse:
+    def read(self):
+        return b"{}"
+
+
+def _discord_env(tmp_path, monkeypatch, operator_id="424242"):
+    secrets = tmp_path / "secrets"
+    secrets.mkdir()
+    (secrets / "discord-webhook.url").write_text(
+        "https://discord.example/api/webhooks/1/SECRET-TOKEN\n", encoding="utf-8")
+    if operator_id is not None:
+        (secrets / "discord-operator.id").write_text(operator_id + "\n", encoding="utf-8")
+    monkeypatch.setenv("MANITOBA_SECRETS_DIR", str(secrets))
+
+
+def test_post_discord_sends_a_mentioned_warning_embed(cli, tmp_path, monkeypatch):
+    """An embed alone raises no push notification: the @mention must be in
+    `content`, and the request must not use urllib's default User-Agent, which
+    Discord's edge rejects."""
+    import urllib.request
+    _discord_env(tmp_path, monkeypatch)
+    seen = []
+    monkeypatch.setattr(urllib.request, "urlopen",
+                        lambda req, timeout=None: seen.append(req) or _FakeResponse())
+    assert cli._post_discord("review due") == ""
+    req = seen[0]
+    assert req.full_url == "https://discord.example/api/webhooks/1/SECRET-TOKEN?wait=true"
+    assert req.get_method() == "POST"
+    assert req.get_header("Content-type") == "application/json"
+    assert not req.get_header("User-agent").lower().startswith("python-urllib")
+    body = json.loads(req.data.decode("utf-8"))
+    assert body["content"] == "<@424242>"
+    assert body["allowed_mentions"] == {"users": ["424242"]}
+    assert body["embeds"][0]["title"] == "[WARNING]"
+    assert body["embeds"][0]["description"] == "review due"
+
+
+def test_post_discord_without_an_operator_id_posts_unmentioned(cli, tmp_path, monkeypatch):
+    import urllib.request
+    _discord_env(tmp_path, monkeypatch, operator_id=None)
+    seen = []
+    monkeypatch.setattr(urllib.request, "urlopen",
+                        lambda req, timeout=None: seen.append(req) or _FakeResponse())
+    assert cli._post_discord("review due") == ""
+    assert "content" not in json.loads(seen[0].data.decode("utf-8"))
+
+
+def test_post_discord_reports_a_missing_webhook_and_sends_nothing(cli, tmp_path, monkeypatch):
+    import urllib.request
+    monkeypatch.setenv("MANITOBA_SECRETS_DIR", str(tmp_path / "no-secrets-here"))
+
+    def _must_not_be_called(req, timeout=None):
+        raise AssertionError("posted with no webhook configured")
+    monkeypatch.setattr(urllib.request, "urlopen", _must_not_be_called)
+    assert cli._post_discord("review due").startswith("no webhook")
+
+
+def test_post_discord_failure_reason_never_carries_the_webhook_token(
+        cli, tmp_path, monkeypatch):
+    """The webhook path IS the credential. A failure reason goes to the journal
+    and the audit log, so it may hold a status or a class name and nothing else."""
+    import urllib.error
+    import urllib.request
+    _discord_env(tmp_path, monkeypatch)
+
+    def _http_403(req, timeout=None):
+        raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", None, None)
+    monkeypatch.setattr(urllib.request, "urlopen", _http_403)
+    assert cli._post_discord("review due") == "http 403"
+
+    def _url_error(req, timeout=None):
+        raise urllib.error.URLError("could not reach " + req.full_url)
+    monkeypatch.setattr(urllib.request, "urlopen", _url_error)
+    reason = cli._post_discord("review due")
+    assert reason == "URLError"
+    assert "SECRET-TOKEN" not in reason
 
 
 def test_cadence_date_never_reaches_the_digest():

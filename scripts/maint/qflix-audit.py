@@ -111,6 +111,120 @@ def _due_soon_text(due) -> str:
     return ",".join(rid + "(" + str(days) + "d)" for rid, days in due)
 
 
+# Days of green left on which the timer run pings Discord. 4 = the first
+# failing run is 5 days away, 0 = it is tomorrow. Two pings per review, not
+# one per day: QFlix is quiet by design (QFLX-123) and this is a reminder.
+DUE_PING_DAYS_LEFT = (4, 0)
+
+
+def _due_ping_text(due, today: _dt.date) -> str:
+    """One Discord message for every review that pings today, or '' for none.
+
+    Names the first failing date, so "due in 5 days" cannot be misread as the
+    last good day. No hostnames and no member data: only residual ids from the
+    public manifest."""
+    hits = [(rid, days) for rid, days in due if days in DUE_PING_DAYS_LEFT]
+    if not hits:
+        return ""
+    lines = ["QFlix residual review due. A lapse fails the audit (exit 2) and "
+             "blocks every merge."]
+    for rid, days in hits:
+        fails = today + _dt.timedelta(days=days + 1)
+        lines.append("- " + rid + ": audit fails from " + fails.isoformat()
+                     + (" (tomorrow)" if days == 0 else " (in " + str(days + 1) + " days)"))
+    lines.append("Fix: review it, then renew last_reviewed in "
+                 "manifest/audit-scope.yaml and docs/audit-residual-risk.md.")
+    return "\n".join(lines)
+
+
+def _secret_line(name: str) -> str:
+    """A secrets-dir file's whole content, stripped, or '' if unreadable.
+    The two files read here hold one value each."""
+    secrets = Path(os.environ.get("MANITOBA_SECRETS_DIR",
+                                  str(Path.home() / "secrets")))
+    try:
+        return (secrets / name).read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return ""
+
+
+def _post_discord(text: str) -> str:
+    """POST one warning embed with an operator @mention to the QFlix alerts
+    webhook. Returns '' when Discord accepted it, else a short reason.
+
+    Self-contained on purpose, like _push_kuma: this script runs from the git
+    checkout (~/.opt/qflix-src), not from the deployed ~/scripts tree, and must
+    not depend on the deployed lib.notify or on `requests`. It also must NOT go
+    through lib.notify.notify(): that gate holds every non-member-facing page
+    for the weekly summary (QFLX-123), which is exactly the silence this
+    reminder exists to end.
+
+    The @mention goes in `content`: an embed alone raises no push notification.
+    The reason string never contains the webhook URL (its path is the token);
+    only an HTTP status or an exception class name is returned."""
+    import urllib.error
+    import urllib.request
+    url = _secret_line("discord-webhook.url")
+    if not url.startswith("https://"):
+        return "no webhook (secrets/discord-webhook.url missing or not https)"
+    payload = {
+        "username": "manitoba-maint",
+        "embeds": [{"title": "[WARNING]", "description": text[:4000],
+                    "color": 15976736}],   # the orange lib.notify uses for warnings
+    }
+    op_id = _secret_line("discord-operator.id")
+    if op_id.isdigit():
+        payload["content"] = "<@" + op_id + ">"
+        payload["allowed_mentions"] = {"users": [op_id]}
+    req = urllib.request.Request(
+        # wait=true makes Discord answer with the created message instead of an
+        # empty 204, so a 2xx here means "posted", not merely "queued".
+        url + ("&" if "?" in url else "?") + "wait=true",
+        data=json.dumps(payload).encode("utf-8"),
+        # Discord's edge rejects urllib's default User-Agent (HTTP 403).
+        headers={"Content-Type": "application/json",
+                 "User-Agent": "qflix-audit (https://github.com/Quadstronaut/QFlix, 1)"},
+        method="POST")
+    try:
+        urllib.request.urlopen(req, timeout=10).read()
+    except urllib.error.HTTPError as exc:
+        return "http " + str(exc.code)
+    except Exception as exc:  # noqa: BLE001 - network shape varies; reported, not hidden
+        return type(exc).__name__
+    return ""
+
+
+def _ping_due_soon(due, today: _dt.date) -> None:
+    """QFLX-95, operator ruling 2026-12-08: the due-soon advisory must reach
+    Discord. It used to ride only the human output and the Kuma message of a
+    monitor that was still UP, so nobody saw it and R-TDARR-COTENANT-LOOPBACK
+    lapsed on 2026-12-04 (four red daily runs, every PR blocked).
+
+    Best-effort and LOUD: the outcome, sent or not, is written to the durable
+    audit log, and a ping that could not be sent is also reported on stderr
+    (the unit's journal). It never changes the exit code, the digest or the
+    Kuma status. The advisory is still in the human output either way."""
+    text = _due_ping_text(due, today)
+    if not text:
+        return
+    ids = ",".join(rid for rid, days in due if days in DUE_PING_DAYS_LEFT)
+    reason = _post_discord(text)
+    stamp = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    line = stamp + " due-soon-ping " + ("sent" if not reason else "FAILED (" + reason + ")") \
+        + " reviews=" + ids
+    try:
+        d = _log_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        with open(d / "qflix-audit.log", "a", encoding="utf-8") as fh:
+            fh.write(line + "\n")
+    except OSError as exc:
+        print("[qflix-audit] WARNING: could not write the audit log: " + str(exc),
+              file=sys.stderr)
+    if reason:
+        print("[qflix-audit] WARNING: due-soon Discord ping was NOT delivered: "
+              + reason + " (reviews: " + ids + ")", file=sys.stderr)
+
+
 def _human(report: dict, due_soon=()) -> str:
     out = []
     s = report["summary"]
@@ -174,8 +288,8 @@ def main(argv=None) -> int:
     # QFLX-95: advisory only -- never feeds the digest, the exit code, or the
     # Kuma up/down decision. run() already loaded the ledgers cleanly, so this
     # reload cannot raise a new RegimeError.
-    due_soon = residual_reviews_due_soon(
-        load_ledgers(repo).scope, today or _dt.date.today())
+    cadence_day = today or _dt.date.today()
+    due_soon = residual_reviews_due_soon(load_ledgers(repo).scope, cadence_day)
     _write_audit_log(report["audit_log"], report["report_digest"])
 
     if args.digest_only:
@@ -201,6 +315,9 @@ def main(argv=None) -> int:
         if due_soon:
             msg += " due_soon=" + _due_soon_text(due_soon)
         _push_kuma("up" if code == EXIT_CLEAN else "down", msg)
+        # Only the box's daily timer passes --push-kuma, so CI runs and a human
+        # running the audit by hand never post to Discord.
+        _ping_due_soon(due_soon, cadence_day)
     return code
 
 
