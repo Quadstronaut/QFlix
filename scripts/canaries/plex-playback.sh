@@ -169,6 +169,9 @@
 #                                 or their handler", never "the item is bad"
 #   STAGE=decision-refused        200 but transcodeDecisionCode != 1001
 #   STAGE=decision-not-transcode  200/1001 but no Part decision=transcode
+#                                 (both decision-* labels append every
+#                                 *DecisionCode/*DecisionText and decision= value
+#                                 Plex returned -- QFLX-130)
 #   STAGE=hls-start-fail          start.m3u8 non-200 or named no sub-playlist
 #   STAGE=hls-playlist-fail       sub-playlist non-200, listed no .ts segment, or
 #                                 declared no #EXTINF duration for it
@@ -479,13 +482,36 @@ STARTED=1
 DEC=$(curl -sk -m 25 -w "\nHTTPCODE=%{http_code}" -H "X-Plex-Token: $TOKEN" "${UNI}/decision?$Q")
 DEC_CODE=$(printf "%s" "$DEC" | sed -n "s/.*HTTPCODE=//p" | tail -1)
 [ "$DEC_CODE" = "200" ] || fail decision-http "decision-http=$DEC_CODE-rk=$RK-our-request-or-their-handler-not-the-item"
+
+# The verdict Plex returned, attached to BOTH decision-* failures (QFLX-130). On
+# 2026-12-09 03:49 UTC a single tick got 200 + transcodeDecisionCode=1001 and no
+# decision="transcode" anywhere, then passed on every run either side. The old
+# message said only what was MISSING, not what Plex chose instead, and Plex logs
+# nothing about a decision at INFO level -- so that tick could never be explained.
+# Captured: EVERY *DecisionCode and *DecisionText attribute, collected by suffix
+# rather than by name, because Plex emits only the ones that apply -- measured
+# 2026-12-09: a direct-play answer carries mdeDecisionCode/Text and nothing else,
+# so a helper hardcoding generalDecisionCode printed "none" for the very case it
+# exists to explain. Then every lowercase decision= value with its count (Part
+# and Stream decisions, e.g. directplayx1,ignorex1) and the body length (a
+# truncated body is its own story). Squashed to one token with no spaces: Kuma
+# msg= is a single field.
+dec_detail() {
+  DC=$(printf "%s" "$DEC" | grep -o "[A-Za-z]*DecisionCode=\"[0-9]*\"" \
+    | sed "s/DecisionCode=\"/=/; s/\"$//" | sort -u | paste -sd, -)
+  DT=$(printf "%s" "$DEC" | grep -o "[A-Za-z]*DecisionText=\"[^\"]*\"" | cut -d\" -f2 \
+    | sort -u | paste -sd/ - | tr -c "A-Za-z0-9./,\n" "-")
+  DS=$(printf "%s" "$DEC" | grep -o " decision=\"[a-z]*\"" | cut -d\" -f2 | sort | uniq -c \
+    | awk "{printf \"%s%sx%s\", (NR>1?\",\":\"\"), \$2, \$1}")
+  printf "codes=%s-text=%s-decisions=%s-body=%sB" \
+    "${DC:-none}" "${DT:-none}" "${DS:-none}" "${#DEC}"
+}
+
 TDC=$(printf "%s" "$DEC" | grep -o "transcodeDecisionCode=\"[0-9]*\"" | head -1 | tr -dc 0-9)
-if [ "$TDC" != "1001" ]; then
-  TXT=$(printf "%s" "$DEC" | grep -o "generalDecisionText=\"[^\"]*\"" | head -1 | tr " " "-")
-  fail decision-refused "transcodeDecisionCode=${TDC:-none}-want-1001-rk=$RK-$TXT"
-fi
+[ "$TDC" = "1001" ] \
+  || fail decision-refused "transcodeDecisionCode=${TDC:-none}-want-1001-rk=$RK-$(dec_detail)"
 printf "%s" "$DEC" | grep -q "decision=\"transcode\"" \
-  || fail decision-not-transcode "no-part-decision-transcode-rk=$RK-plex-agreed-then-declined-the-work"
+  || fail decision-not-transcode "no-part-decision-transcode-rk=$RK-$(dec_detail)-plex-agreed-then-declined-the-work"
 
 # ---- leg 5: HLS master playlist ------------------------------------------
 M3U=$(curl -sk -m 40 -w "\nHTTPCODE=%{http_code}" -H "X-Plex-Token: $TOKEN" "${UNI}/start.m3u8?$Q")
