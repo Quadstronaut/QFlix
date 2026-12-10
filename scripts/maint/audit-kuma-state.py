@@ -22,10 +22,25 @@ def main() -> int:
         sys.stderr.write("audit-kuma-state.py: stdout encoding setup failed (best-effort, continuing): "
                          + repr(_exc) + "\n")
     from uptime_kuma_api import UptimeKumaApi
-    pw = (REPO_ROOT / "secrets" / "htpasswd.password").read_text().strip()
+    sys.path.insert(0, str(REPO_ROOT / "scripts" / "maint"))
+    from lib.kuma_auth import kuma_password_candidates
+
+    candidates = kuma_password_candidates(
+        lambda n: (REPO_ROOT / "secrets" / n).read_text().strip())
+    if not candidates:
+        print("ERROR: no candidate passwords", file=sys.stderr)
+        return 2
 
     api = UptimeKumaApi(KUMA_URL)
-    api.login(USER, pw)
+    last_err = None
+    for _name, pw in candidates:
+        try:
+            api.login(USER, pw)
+            break
+        except Exception as exc:
+            last_err = exc
+    else:
+        raise RuntimeError(f"all logins failed; last error: {last_err}")
 
     monitors = api.get_monitors()
     now = int(time.time())

@@ -28,6 +28,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "scripts" / "maint"))
 
+from lib.kuma_auth import kuma_password_candidates  # noqa: E402
+
 KUMA_URL = os.environ.get("KUMA_URL", "http://127.0.0.1:42005")
 USER = "quadstronaut"
 MONITOR_NAME = "QFlix Collect (seedbox)"
@@ -81,12 +83,7 @@ def main() -> int:
               file=sys.stderr)
         return 2
 
-    candidates = []
-    for pw_name in ("htpasswd.password", "shared-admin.password"):
-        try:
-            candidates.append((pw_name, _read_secret(pw_name)))
-        except FileNotFoundError:
-            pass
+    candidates = kuma_password_candidates(_read_secret)
     if not candidates:
         print("ERROR: no candidate passwords", file=sys.stderr)
         return 2

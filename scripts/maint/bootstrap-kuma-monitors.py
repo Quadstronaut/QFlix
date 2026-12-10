@@ -33,6 +33,7 @@ sys.path.insert(0, str(REPO_ROOT / "scripts" / "maint"))
 # directly so `from lib.*` works without a manifest/ sibling.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from lib.kuma_auth import kuma_password_candidates  # noqa: E402
 from lib.manifest import load as manifest_load  # noqa: E402
 
 
@@ -545,12 +546,7 @@ def main() -> int:
     manifest_path = _resolve_manifest_path()
     manifest = manifest_load(manifest_path)
 
-    candidates = []
-    for pw_name in ("htpasswd.password", "shared-admin.password"):
-        try:
-            candidates.append((pw_name, _read_secret(pw_name)))
-        except FileNotFoundError:
-            pass
+    candidates = kuma_password_candidates(_read_secret)
     if not candidates:
         print("ERROR: no candidate passwords", file=sys.stderr)
         return 2
