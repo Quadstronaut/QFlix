@@ -78,6 +78,7 @@ sshm 'mkdir -p ~/scripts/maint/lib ~/scripts/maint/systemd ~/scripts/ops ~/.opt/
 ( cd "$REPO_ROOT" && tar -cf - \
     scripts/maint/manitoba-maint \
     scripts/maint/lib/manifest.py \
+    scripts/maint/lib/kuma_auth.py \
     scripts/maint/lib/state.py \
     scripts/maint/lib/notify.py \
     scripts/maint/lib/paging.py \

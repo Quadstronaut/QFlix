@@ -19,7 +19,7 @@
 #
 # Stage labels (printed to stderr on failure → Kuma `msg=`):
 #   qbit-up-fail         — qBit WebAPI unreachable
-#   qbit-auth-fail       — qBit auth failed (htpasswd password drift?)
+#   qbit-auth-fail       — qBit auth failed (qbittorrent.password or htpasswd.password drift?)
 #   qbit-engine-wedged   — dl_info_speed=0 for ≥5min + queuedDL > N
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,7 +29,8 @@ source "$ROOT/scripts/lib/ssh.sh"
 
 RES=$(sshm '
 set -uo pipefail
-PWFILE=~/secrets/htpasswd.password
+PWFILE=~/secrets/qbittorrent.password
+[ -s "$PWFILE" ] || PWFILE=~/secrets/htpasswd.password
 QB=http://127.0.0.1:17041
 STATE_DIR=~/.opt/maint
 STATE_FILE="$STATE_DIR/qbit-stall-since.epoch"
