@@ -41,9 +41,23 @@ WARN_PCT=${WARN_PCT}; CRIT_PCT=${CRIT_PCT}; FAIL_PCT=${FAIL_PCT}
 #   /dev/sdac1 1595865084  2929721344 2929721344       0  151694 ...
 # Cols: filesystem blocks(used) quota(soft) limit(hard) grace ...
 # blocks/quota are 1KiB units. May have trailing '*' on blocks when grace started.
-LINE=\$(quota -p 2>/dev/null | awk '\$1 ~ /^\/dev\//')
+#
+# Ask ONLY for the filesystem that holds \$HOME (QFLX-131). This is a shared
+# host: a bare quota call walks every quota filesystem on it, and when one of
+# the OTHER disks answers the kernel call with an I/O error, quota prints that
+# error and no device line at all. The canary then paged quota-parse-fail
+# (2026-11-24 for an hour, again 2026-12-10) while our own disk was healthy.
+# -f limits the call to our filesystem, -w keeps a long device name on one
+# line, and the awk match on the device of \$HOME keeps exactly one line.
+QFS=\$(df --output=target \"\$HOME\" 2>/dev/null | tail -1)
+QDEV=\$(df --output=source \"\$HOME\" 2>/dev/null | tail -1)
+if [ -z \"\$QFS\" ] || [ -z \"\$QDEV\" ]; then
+  echo 'STAGE=quota-parse-fail msg=df-could-not-name-the-home-filesystem' >&2
+  exit 1
+fi
+LINE=\$(quota -w -p -f \"\$QFS\" 2>/dev/null | awk -v d=\"\$QDEV\" '\$1 == d')
 if [ -z \"\$LINE\" ]; then
-  echo 'STAGE=quota-parse-fail msg=no-dev-line-in-quota-output' >&2
+  echo 'STAGE=quota-parse-fail msg=no-line-for-the-home-filesystem-in-quota-output' >&2
   exit 1
 fi
 USED=\$(printf '%s' \"\$LINE\" | awk '{print \$2}' | tr -d '*')

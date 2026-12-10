@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-10 - Quota canary: a neighbour's failing disk no longer pages (QFLX-131)
+
+The quota canary failed with `quota-parse-fail msg=no-dev-line-in-quota-output`
+on 2026-12-10 (and for an hour on 2026-11-24). Our disk was healthy at 22% of
+its limit. The box is a shared host: a bare `quota` call walks every quota
+filesystem on it, and when another customer's disk answered with an
+`Input/output error`, `quota` printed only that error and no line for ours.
+
+- **Fix.** `quota.sh` now asks only for the filesystem that holds `$HOME`
+  (`quota -w -p -f <mount>`) and keeps only the line of that device.
+- **Named failure.** If `df` cannot name the home filesystem the canary says so
+  (`df-could-not-name-the-home-filesystem`) and does not call `quota`.
+- **Test.** `test_canary_quota_home_filesystem.py` runs the canary against a
+  fake `quota` that fails the way the real one did. It fails on the old script.
+
 ## 2026-12-08 - Residual reviews: Discord reminder before a lapse (QFLX-95)
 
 `R-TDARR-COTENANT-LOOPBACK` lapsed on 2026-12-04. The box audit failed four
