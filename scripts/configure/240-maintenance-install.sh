@@ -201,6 +201,7 @@ sshm 'mkdir -p ~/scripts/maint/lib ~/scripts/maint/systemd ~/scripts/ops ~/.opt/
     scripts/maint/arr-housekeeping.py \
     scripts/maint/functional-audit.py \
     scripts/maint/bootstrap-kuma-monitors.py \
+    scripts/maint/audit-kuma-state.py \
     scripts/maint/qflix-torrent-janitor.py \
     scripts/maint/qflix-torrent-janitor.exclude \
     scripts/maint/systemd/manitoba-maint-audit.service \
@@ -466,6 +467,10 @@ chmod +x ~/scripts/maint/functional-audit.py
 # runs it; it is operator-invoked.
 cp -f "$STG"/scripts/maint/bootstrap-kuma-monitors.py ~/scripts/maint/bootstrap-kuma-monitors.py
 chmod +x ~/scripts/maint/bootstrap-kuma-monitors.py
+# audit-kuma-state.py shares lib/kuma_auth.py with it. A hand copy went stale
+# the moment QFLX-126 changed the login order (deploy-drift flagged it).
+cp -f "$STG"/scripts/maint/audit-kuma-state.py ~/scripts/maint/audit-kuma-state.py
+chmod +x ~/scripts/maint/audit-kuma-state.py
 
 # The LIVE half of the audit regime runs ON the box against the deployed tree
 # (it reads staged units, kuma.db, secrets and quota), so unlike qflix-audit.py
