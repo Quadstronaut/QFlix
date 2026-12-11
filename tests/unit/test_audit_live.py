@@ -64,18 +64,35 @@ def test_parse_quota_pct(live):
     assert live.parse_quota_pct(QUOTA_OUT.format(used="garbage")) is None
 
 
+DF_OUT = {"target": "Mounted on\n/mnt/x\n", "source": "Filesystem\n/dev/sdaa1\n"}
+
+
+def _df_or(cmd, quota_out):
+    out = DF_OUT[cmd[1].split("=")[1]] if cmd[:1] == ["df"] else quota_out
+    return subprocess.CompletedProcess(cmd, 0, out, "")
+
+
 def test_l06_reads_quota_not_df(live, monkeypatch):
     seen = []
 
     def fake_run(cmd, **kw):
         seen.append(cmd)
-        out = QUOTA_OUT.format(used="950000") if cmd[:1] == ["quota"] else ""
-        return subprocess.CompletedProcess(cmd, 0, out, "")
+        return _df_or(cmd, QUOTA_OUT.format(used="950000"))
     monkeypatch.setattr(live.subprocess, "run", fake_run)
     result = live.collect(["QFlix Reaper"])
-    assert ["quota", "-p"] in seen and not any(c[:1] == ["df"] for c in seen)
+    assert ["quota", "-w", "-p", "-f", "/mnt/x"] in seen
     assert {"class_id": "L-06", "instance_id": "home-quota",
             "detail": "quota-95pct"} in result["findings"]
+
+
+def test_l06_survives_a_neighbour_disk_error(live, monkeypatch):
+    """QFLX-132: an I/O error from a neighbour's disk and no line for our
+    device must read as unavailable, never as another device's percentage."""
+    bad = ("quota: Cannot get quota: Input/output error\n"
+           "      /dev/sdzz9 999 1000 1000 0 1 0 0\n")
+    monkeypatch.setattr(live.subprocess, "run",
+                        lambda cmd, **kw: _df_or(cmd, bad))
+    assert live._home_quota_pct() is None
 
 
 def test_snapshot_staleness_uses_record_time_not_file_mtime(live):
