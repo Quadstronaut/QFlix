@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-11 - Audit Live heartbeat: same neighbour-disk quota failure (QFLX-132)
+
+"QFlix Audit Live" went DOWN after the 2026-12-10 20:45Z run. The run itself
+was healthy except L-06: it called a bare `quota -p`, the same call that broke
+the quota canary (QFLX-131), got no line for our disk, marked L-06 unavailable
+and, by design, pushed DOWN for partial coverage. Exit status was 0, so no
+unit retry followed and the monitor stayed down until the next slot.
+
+- **Fix.** L-06 now asks only for the filesystem that holds `$HOME`
+  (`quota -w -p -f <mount>`) and keeps only that device's line.
+- **Test.** A neighbour-disk I/O error with no line for our device reads as
+  unavailable, never as another device's percentage.
+
 ## 2026-12-10 - Quota canary: a neighbour's failing disk no longer pages (QFLX-131)
 
 The quota canary failed with `quota-parse-fail msg=no-dev-line-in-quota-output`

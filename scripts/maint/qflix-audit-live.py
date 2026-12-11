@@ -176,6 +176,37 @@ def parse_quota_pct(quota_out: str) -> int | None:
     return None
 
 
+def _df_field(field: str) -> str:
+    out = subprocess.run(["df", "--output=" + field, str(Path.home())],
+                         capture_output=True, text=True, check=False,
+                         timeout=30).stdout.strip().splitlines()
+    return out[-1].strip() if len(out) > 1 else ""
+
+
+def _home_quota_pct() -> int | None:
+    """L-06 reading for the filesystem that holds $HOME, or None.
+
+    QFLX-132 (same class as QFLX-131 in the quota canary): a bare `quota -p`
+    walks every quota filesystem on the shared host; when a neighbour's disk
+    answers with an I/O error, quota prints only that error and no line for
+    ours, so L-06 went "unavailable", the run was partial, and the monitor was
+    pushed DOWN (2026-12-10 20:45Z) while our disk was healthy. Ask only for
+    our filesystem (-f), keep only the line of our device."""
+    try:
+        mount, dev = _df_field("target"), _df_field("source")
+        if not mount or not dev:
+            return None
+        proc = subprocess.run(["quota", "-w", "-p", "-f", mount],
+                              capture_output=True, text=True, check=False,
+                              timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    # quota exits non-zero once over the soft limit, so parse regardless.
+    ours = "\n".join(ln for ln in proc.stdout.splitlines()
+                     if ln.split()[:1] == [dev])
+    return parse_quota_pct(ours)
+
+
 def snapshot_is_stale(payload: dict, now: _dt.datetime, max_age_min: int) -> bool:
     """Freshness by RECORD time, never by file mtime.
 
@@ -496,13 +527,7 @@ def collect(expected_monitors: list[str]) -> dict:
         coverage["L-05"] = "unavailable"
 
     # L-06 ---------------------------------------------------------------
-    try:
-        proc = subprocess.run(["quota", "-p"], capture_output=True, text=True,
-                              check=False, timeout=30)
-        # quota exits non-zero once over the soft limit, so parse regardless.
-        pct = parse_quota_pct(proc.stdout)
-    except (OSError, subprocess.TimeoutExpired):
-        pct = None
+    pct = _home_quota_pct()
     if pct is None:
         coverage["L-06"] = "unavailable"
     else:
