@@ -57,7 +57,7 @@ SAFETY ENVELOPE (reaper parity):
     on-box drop-in, like the reaper) only after reviewing a dry-run plan.
   - --max-items N   per-run delete cap (default 20). Overflow DEFERRED to the
                     next run (forward progress), not aborted.
-  - --max-pct P     abort tripwire: if reap candidates exceed P% (default 90) of
+  - --max-pct P     abort tripwire: if reap candidates exceed P% (default 95) of
                     the *arr-categorized COMPLETE torrents, abort before any
                     delete (exit 2) unless --force — a mass-delete circuit
                     breaker on top of the all-queues-failed abort.

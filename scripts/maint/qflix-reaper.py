@@ -1928,7 +1928,9 @@ def check_caps(per_lib_candidates, per_lib_totals, max_items, max_pct, force):
     per_lib_candidates: {plex_title: [candidate dicts]}
     per_lib_totals:     {plex_title: total_item_count_in_library}
     Trips if total candidates > max_items, OR candidates in any one library
-    exceed max_pct% of that library's total. --force overrides both (ok=True but
+    exceed max_pct% of that library's total. In the live flow the caller has
+    already trimmed candidates to max_items (overflow DEFERRED, not aborted),
+    so only the max_pct leg can trip there. --force overrides both (ok=True but
     messages still describe what was overridden, logged at WARNING)."""
     msgs = []
     total = sum(len(v) for v in per_lib_candidates.values())

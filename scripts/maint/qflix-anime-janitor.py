@@ -67,9 +67,11 @@ CAPS:
   --max-pct  P    per-library tripwire (default 25). If auto-move candidates
                   LIVE ARMING (council finding, 2026-07-31): the box runs this
                   with an on-box drop-in passing `--execute --max-pct 80`, so the
-                  effective live tripwire is 80, NOT the 25 below. The drop-in is
-                  deliberately out of git -- a repo clone must not be able to arm
-                  a mass move -- but the VALUE was undocumented anywhere, so the
+                  effective live tripwire is 80, NOT the 25 below. Unlike the
+                  reaper and torrent-janitor drop-ins, this one IS tracked
+                  (scripts/maint/systemd/manitoba-maint-anime-janitor.service.d/
+                  execute.conf, since 58666580 on 2026-07-25), so 240 ships the
+                  arming. Before 2026-07-31 the VALUE was undocumented, so the
                   repo understated the live blast radius by more than 3x. Same
                   pattern as the reaper (`--max-pct 100`) and the torrent-janitor
                   (`--execute`), both of which were already written down.

@@ -2,8 +2,10 @@
 """arr-housekeeping — daily Find-Missing sweep + hourly stuck-queue unstick.
 
 Two modes:
-  --missing   Fire MissingSearch command on each *arr. Sched: 04:00 Tue–Sun
-              (Monday is the cp.ultra.cc maintenance window; we skip it).
+  --missing   Fire MissingSearch command on each *arr (delegates to
+              scripts/mcp/missing.py). No longer scheduled from cron: the
+              04:00 Tue-Sun line was retired 2026-08-08 for
+              qflix-missing-search.timer (07:00 UTC daily).
   --unstick   Scan each *arr's queue, classify stuck items, and after a
               per-mode grace period DELETE them with removeFromClient=true
               and blocklist=true — Sonarr/Radarr auto-search a replacement
