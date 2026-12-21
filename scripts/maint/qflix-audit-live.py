@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""qflix-audit-live — the LIVE half of the Convergent Audit Regime (L-01..L-07).
+"""qflix-audit-live — the LIVE half of the Convergent Audit Regime (L-01..L-09).
 
 Runs ON THE BOX, on its OWN timer, pushing its OWN Kuma monitor. It is
 deliberately NOT folded into functional-audit.py or qflix-collect.py: the
@@ -34,7 +34,10 @@ OUTPUT
     RECORD time, never by file mtime — that is C-04 applied to the auditor
     itself, and it is the exact bug cbde5c1 fixed in REA.
 
-EXIT CODES mirror the offline tool: 0 clean / 1 findings / 2 cannot audit.
+EXIT CODES: 0 no findings / 1 findings / 2 cannot audit (the state file
+    could not be written). A PARTIAL run (some class `unavailable`, zero
+    findings) exits 0 but pushes Kuma DOWN "PARTIAL - could not check: ..." so
+    the gap still shows; the exit code alone never hides it from the monitor.
 """
 from __future__ import annotations
 

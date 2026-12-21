@@ -18,8 +18,9 @@ The unit-not-active predicate is health.py `require_unit_active`, because it
 shares the app's own probe result.
 
 APPLICABILITY: only converted apps (class systemd + ucc_slug) that are not in
-the `pending-swap` manifest state (UCC still legitimately serves then). On the
-live stack nothing is converted yet, so check() returns [] for every app.
+the `pending-swap` manifest state (UCC still legitimately serves then). Since
+the 2026-10-10/11 swaps, every class-systemd app with `ucc_dormant: true` in
+manifest/apps.yaml is in scope.
 
 FAIL OPEN: a predicate that cannot run (missing /proc, systemctl error, secret
 unreadable) logs a warning and contributes no violation. A broken detector must

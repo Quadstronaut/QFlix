@@ -138,7 +138,11 @@ request id and skips the cleanup step.
   under-grace count and a `SAMPLE-TOO-SMALL` note when there is too little aged data to judge.
 - `rea-not-auditing` / `rea-unreached` / `rea-verdict-stale` — `rea-liveness.sh`: the workstation
   audit's last run failed, it has not reached the box inside the 360 h cap, or it is still reaching
-  the box while its last verdict has frozen (the wedge a heartbeat-only signal cannot see). Exit 2
+  the box while its last verdict has frozen (the wedge a heartbeat-only signal cannot see).
+  `rea-no-verdict-streak` / `rea-summary-undelivered` — REA keeps running but has produced no
+  verdict for longer than `MAX_VACUOUS_H` (default 192 h; skipped, suppressed, dry-run, degraded or deferred runs
+  only), or the week's Discord summary failed to post and no retry repaired it within
+  `MAX_UNDELIVERED_H` (default 12 h). Exit 2
   is reserved for "this canary cannot assert anything": `rea-heartbeat-absent` (the writer half is
   not wired in `qflix-rea.ps1` — nothing is watching REA, said out loud rather than passed over),
   `rea-heartbeat-empty` / `rea-heartbeat-malformed` / `rea-heartbeat-unreadable`, and any outcome
