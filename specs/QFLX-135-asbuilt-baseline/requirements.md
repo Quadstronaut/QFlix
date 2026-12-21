@@ -1,8 +1,10 @@
 ---
 spec: QFLX-135-asbuilt-baseline
 phase: requirements
-status: draft
+status: approved
 baseline: SPECIFICATION.md@7f7e68ae
+approved: 2026-12-21
+body_sha: 6719bd7080d6a3a247c75d8f4dde8c371c2c426595c89415470a1ed85d598c73
 ---
 # QFlix as-built baseline: requirements
 

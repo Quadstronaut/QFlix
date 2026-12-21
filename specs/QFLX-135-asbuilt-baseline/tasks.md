@@ -1,8 +1,10 @@
 ---
 spec: QFLX-135-asbuilt-baseline
 phase: tasks
-status: draft
+status: approved
 variant: quick
+approved: 2026-12-21
+body_sha: a7cf7d5f28f4ddef1b14645adf278eddad8131ecc393f67aa50aabcac3879323
 ---
 # QFlix as-built baseline: tasks
 

@@ -1,7 +1,9 @@
 ---
 spec: QFLX-135-asbuilt-baseline
 phase: design
-status: draft
+status: approved
+approved: 2026-12-21
+body_sha: 20fd037417725360d3768a3a1d14650002974db72ab5c6f8f420f19ddaeba2b3
 ---
 # QFlix as-built baseline: design
 
