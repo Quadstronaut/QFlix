@@ -5,7 +5,7 @@ simultaneously, collapse them into one aggregate signal ("QFlix Fleet") instead
 of paging the operator N times for a single correlated event.
 
 Threshold: FLEET_STORM_THRESHOLD (env MANITOBA_FLEET_STORM_THRESHOLD, default 8).
-Fleet is ~33 pushed app monitors; 8 simultaneously-down (~25%) distinguishes a
+Fleet = every manifest app with a push token (30 apps today); 8 simultaneously-down (~25%) distinguishes a
 correlated storm from a handful of independent outages.
 
 State file: ~/.opt/maint/fleet-window.json

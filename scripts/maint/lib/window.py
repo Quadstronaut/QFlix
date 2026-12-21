@@ -4,7 +4,8 @@ Responsibilities:
   - Lockfile lifecycle (open / close)
   - Queue drain (queue.jsonl → per-entry lifecycle.upgrade dispatch)
   - Health-only smoke run across every app in the manifest
-  - Notifiarr pings at window open and close
+  - notify() at window open and close (untagged, so it goes to the weekly
+    roll-up rather than Discord; members get the Listmonk mails instead)
   - Standalone watchdog that clears stale lockfiles
 
 State-dir convention (same as state.py / notify.py):

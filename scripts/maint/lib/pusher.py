@@ -364,8 +364,8 @@ def push_once(
     _probe_ok: dict[str, bool] = {}
 
     # Weekly maintenance window: the orchestrator (lib/window.py) holds
-    # $STATE_DIR/lock for the Monday window AND the 11:30 UTC cp-upgrade sweep
-    # that overlaps it, during which apps are stopped/upgraded/restarted on
+    # $STATE_DIR/lock for the Monday window, including the upgrade sweep that
+    # runs inside it (folded in 2026-06-28), during which apps are stopped/upgraded/restarted on
     # purpose. While the lock is present, treat every app like push-suppression:
     # push UP with a [maint-window] note and skip probe + recovery, so the
     # pusher's auto-heal can't fight an in-progress `app-* upgrade`. The Kuma
