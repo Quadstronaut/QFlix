@@ -1,6 +1,6 @@
 {
-  "week_of": "2026-12-14",
-  "generated_at": "2026-12-14T14:09:01Z",
-  "since": "2026-12-07T14:09:03Z",
-  "html": "<p>Quiet week behind the scenes — no big changes to call out, just the usual quiet maintenance that keeps things running smoothly. A few reliability tune-ups round things out. 🎬</p>"
+  "week_of": "2026-12-21",
+  "generated_at": "2026-12-21T14:09:13Z",
+  "since": "2026-12-14T14:09:13Z",
+  "html": "<p>Behind the scenes this week, we fine-tuned some of our automatic health checks \u2014 including one that was flagging the request system as unwell when it was actually running just fine. Fewer false alarms means our team spots real issues faster, keeping things running smoothly for you. A few other small reliability tune-ups round things out. \ud83c\udfac</p>"
 }
