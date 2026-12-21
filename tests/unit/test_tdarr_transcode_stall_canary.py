@@ -115,15 +115,21 @@ def _unreachable(tmp_path: Path, name: str) -> str:
     return str(tmp_path / "gone-media").replace(os.sep, "/") + "/" + name
 
 
-def _db(tmp_path: Path, *, queued=0, completed=0, ghosts=0, unreachable=0):
+def _db(tmp_path: Path, *, queued=0, completed=0, ghosts=0, unreachable=0,
+        queued_age_h=6.0):
+    """Queued records are back-dated to NOW - queued_age_h: the canary reads a
+    record's mtime as when it was queued (condition 5, QFLX-135)."""
     db = tmp_path / "DB2"
     (db / "FileJSONDB").mkdir(parents=True, exist_ok=True)
     media = tmp_path / "media"
     media.mkdir(exist_ok=True)
 
     def write(rid, doc):
-        (db / "FileJSONDB" / (rid + ".json")).write_text(
-            json.dumps(doc), encoding="utf-8")
+        rec = db / "FileJSONDB" / (rid + ".json")
+        rec.write_text(json.dumps(doc), encoding="utf-8")
+        if doc.get("TranscodeDecisionMaker") == "Queued":
+            ts = NOW - queued_age_h * HOUR
+            os.utime(rec, (ts, ts))
 
     for i in range(completed):
         f = media / ("done%02d.mkv" % i)
@@ -234,6 +240,33 @@ def test_inside_the_window_is_not_yet_a_stall(ts_code, tmp_path):
              state=_state(tmp_path, completed=79, age_h=1))
     assert r.returncode == 0, r.stdout + r.stderr
     assert "awaiting-pickup" in r.stdout, r.stdout
+
+
+def test_freshly_queued_file_is_not_a_stall(ts_code, tmp_path):
+    """QFLX-135, 2026-12-21: last real transcode 9h ago, one file queued
+    minutes before the run, workers about to pick it up. Conditions 1-4 all
+    held and it went red; the record was ruled "Not required" 7 min later."""
+    db = _db(tmp_path, queued=1, completed=17, queued_age_h=5 / 60)
+    r = _run(ts_code, tmp_path, db=db, nodes=_nodes(busy_transcode=0),
+             state=_state(tmp_path, completed=17, age_h=9))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "-fresh-oldest-queued=5m<=60m" in r.stdout, r.stdout
+
+
+def test_one_old_record_in_a_fresh_backlog_still_reds(ts_code, tmp_path):
+    """The gate keys on the OLDEST queued record: a new arrival must not
+    hide one that has sat unpicked for hours."""
+    db = _db(tmp_path, queued=1, completed=79, queued_age_h=5)
+    rec = db / "FileJSONDB" / "fresh.json"
+    f = tmp_path / "media" / "fresh.mkv"
+    f.write_bytes(b"x")
+    rec.write_text(json.dumps({"_id": str(f), "TranscodeDecisionMaker": "Queued"}),
+                   encoding="utf-8")
+    os.utime(rec, (NOW - 60, NOW - 60))
+    r = _run(ts_code, tmp_path, db=db, nodes=_nodes(busy_transcode=0),
+             state=_state(tmp_path, completed=79, age_h=6))
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "oldest-queued-5.0h" in _stage(r)
 
 
 # ---------------------------------------------------------------------------

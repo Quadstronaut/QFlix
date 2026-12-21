@@ -70,6 +70,16 @@
 # rather than a fault. The real incident was dead within 90 seconds of the
 # restart and would have stayed dead indefinitely.
 #
+# QUEUE AGE (QFLX-135). Conditions 1-4 alone fired on a file queued MINUTES
+# earlier: on 2026-12-21 the last real transcode was 9h old (every decision
+# since had been "Not required", which is not a transcode verdict), the scanner
+# queued one new file at ~07:58 UTC, the 07:57 run saw it before a worker could,
+# and a worker ruled it "Not required" at 08:04. So a fifth condition:
+#   5. the OLDEST queued record has waited longer than QUEUE_GRACE_MIN (default
+#      60). Its age is the record file's mtime - Tdarr rewrites the record when
+#      it queues it. An unreadable mtime counts as infinitely old (fail toward
+#      red), and the incident shape (backlog sitting for hours) still reds.
+#
 # EXIT CODES
 #   0 - working, or idle with nothing to do, or node paused (operator choice),
 #       or not enough history to judge
@@ -79,6 +89,7 @@
 #       empty-because-clean.
 #
 # Overrides: QFLIX_CANARY_TDARR_TS_STALL_HOURS (default 3),
+#            QFLIX_CANARY_TDARR_TS_QUEUE_GRACE_MIN (default 60),
 #            QFLIX_CANARY_TDARR_TS_DB, QFLIX_CANARY_TDARR_TS_STATE.
 #
 # Lives on the seedbox at ~/scripts/canaries/tdarr-transcode-stall.sh (deployed
@@ -92,12 +103,13 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 source "$ROOT/scripts/lib/ssh.sh"
 
 STALL_HOURS=${QFLIX_CANARY_TDARR_TS_STALL_HOURS:-3}
+QUEUE_GRACE_MIN=${QFLIX_CANARY_TDARR_TS_QUEUE_GRACE_MIN:-60}
 DB_ROOT=${QFLIX_CANARY_TDARR_TS_DB:-}
 STATE_PATH=${QFLIX_CANARY_TDARR_TS_STATE:-}
 
 RES=$(sshm "
 set -uo pipefail
-export TS_STALL_HOURS='${STALL_HOURS}' TS_DB='${DB_ROOT}' TS_STATE='${STATE_PATH}'
+export TS_STALL_HOURS='${STALL_HOURS}' TS_QUEUE_GRACE_MIN='${QUEUE_GRACE_MIN}' TS_DB='${DB_ROOT}' TS_STATE='${STATE_PATH}'
 export TS_NOW=\$(date -u +%s)
 CONF=\$HOME/.apps/tdarr/configs/Tdarr_Server_Config.json
 P=\$(grep -oP '\"serverPort\":\s*\"?\K[0-9]+' \"\$CONF\" 2>/dev/null | head -1)
@@ -109,6 +121,7 @@ import json, glob, os, sys
 
 now = int(os.environ.get("TS_NOW") or 0)
 stall_s = float(os.environ.get("TS_STALL_HOURS", "3")) * 3600
+grace_s = float(os.environ.get("TS_QUEUE_GRACE_MIN", "60")) * 60
 db = os.environ.get("TS_DB") or os.path.expanduser(
     "~/.apps/tdarr/server/Tdarr/DB2")
 state_path = os.environ.get("TS_STATE") or os.path.expanduser(
@@ -183,6 +196,7 @@ queued = 0
 completed = 0
 ghosts = []
 unreachable = 0
+oldest_queued = None   # mtime of the longest-waiting Queued record (condition 5)
 
 
 def is_ghost(src):
@@ -218,6 +232,12 @@ for path in files:
             continue
         unreachable += 1
     queued += 1
+    try:
+        mt = os.stat(path).st_mtime
+    except OSError:
+        mt = 0          # cannot date it -> treat as ancient (fail toward red)
+    if oldest_queued is None or mt < oldest_queued:
+        oldest_queued = mt
 
 tail = "queued=%d-busy=%d/%d-completed=%d-%s" % (
     queued, busy, capacity, completed, nodestr)
@@ -256,12 +276,19 @@ if busy > 0:
 if queued == 0:
     out("PASS: tdarr-transcode-stall-backlog-empty-%s-idle=%.1fh"
         % (tail, idle_h))
+queue_age_s = now - (oldest_queued if oldest_queued is not None else now)
+# A backlog younger than the grace is a pickup in progress, not a stall:
+# workers poll the queue on their own cycle (condition 5, QFLX-135).
+if queue_age_s <= grace_s:
+    out("PASS: tdarr-transcode-stall-backlog=%d-fresh-oldest-queued=%.0fm<=%.0fm-idle=%.1fh-%s"
+        % (queued, queue_age_s / 60.0, grace_s / 60.0, idle_h, tail))
 # Backlog, capacity, nothing running, nothing finishing.
 if (now - last_progress) > stall_s:
     fail("tdarr-transcode-stalled",
          "backlog=%d-with-%d-free-worker-slot(s)-and-no-transcode-completed-in-"
-         "%.1fh-WORKERS-ARE-NOT-PICKING-UP-WORK-check-node.log-for-worker-exit-"
-         "%s" % (queued, capacity - busy, idle_h, tail))
+         "%.1fh-oldest-queued-%.1fh-WORKERS-ARE-NOT-PICKING-UP-WORK-check-node.log-"
+         "for-worker-exit-%s" % (queued, capacity - busy, idle_h,
+                                 queue_age_s / 3600.0, tail))
 
 out("PASS: tdarr-transcode-stall-backlog=%d-awaiting-pickup-idle=%.1fh<%.0fh-%s"
     % (queued, idle_h, stall_s / 3600.0, tail))
