@@ -109,10 +109,39 @@ def test_container_cgroup_of_another_app_or_uid_is_ignored(healthy):
     assert rp.check(_app(), healthy, port=PORT) == []
 
 
-def _mountinfo(root: Path, pid: int, src_root: str):
+def _mountinfo(root: Path, pid: int, src_root: str, target: str = "/config"):
     (root / str(pid) / "mountinfo").write_text(
-        f"1234 1200 0:52 {src_root} /config rw,relatime - fuse.mergerfs x rw\n"
+        f"1234 1200 0:52 {src_root} {target} rw,relatime - fuse.mergerfs x rw\n"
         "1235 1200 0:53 / /proc rw - proc proc rw\n")
+
+
+def test_seerr_container_is_found_by_its_app_config_mount(healthy):
+    """QFLX-135: the Seerr image mounts ~/.apps/seerr at /app/config and runs
+    `node dist/index.js` - no /config mount and no "seerr" needle. It woke on
+    the 2026-12-18 reboot, took 42011, and native qflix-seerr sat failed for
+    ~62 h because this predicate never matched. Shape copied from the box."""
+    root = healthy.proc_root
+    _proc(root, 2476675, cgroup="0::/system.slice/docker-d8afc8b8.scope",
+          cmdline="node dist/index.js")
+    (root / "2476675" / "mountinfo").write_text(
+        "1 0 0:1 / / rw - overlay overlay rw\n"
+        "2 1 0:2 /quadstronaut /home/quadstronaut rw - ext4 /dev/sdaa1 rw\n"
+        "3 1 0:2 /quadstronaut/.apps/seerr /app/config rw - ext4 /dev/sdaa1 rw\n")
+    seerr = _app(ucc_slug="seerr", unit="qflix-seerr.service")
+    v = rp.woken_container(healthy, seerr, UID)
+    assert len(v) == 1 and "seerr" in v[0] and "2476675" in v[0]
+    # ...and no other converted app claims it.
+    assert rp.woken_container(healthy, _app(), UID) == []
+
+
+def test_home_mount_alone_does_not_identify_a_container(healthy):
+    """The Seerr container also mounts the whole home dir; that is not an
+    ~/.apps/<x> root and must not make it anybody's container."""
+    root = healthy.proc_root
+    _proc(root, 790, cgroup="0::/system.slice/docker-z.scope", cmdline="node dist/index.js")
+    _mountinfo(root, 790, "/quadstronaut", target="/home/quadstronaut")
+    assert rp.woken_container(healthy, _app(ucc_slug="seerr", unit="qflix-seerr.service"),
+                              UID) == []
 
 
 def test_sibling_container_with_the_same_cmdline_is_not_our_container(healthy):

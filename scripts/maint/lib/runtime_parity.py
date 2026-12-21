@@ -145,10 +145,18 @@ def is_descendant(pid: int, root: int, ppid_of, limit: int = 64) -> bool:
 
 _APPS_ROOT_RE = re.compile(r"/\.apps/([^/\s]+)/?$")
 
+# Where a UCC image mounts its app's config dir. linuxserver-style images
+# (sonarr, radarr, bazarr, ...) use /config; the Seerr image uses /app/config.
+# QFLX-135: with only "/config" listed, the woken seerr container (cmdline
+# `node dist/index.js`, no "seerr" needle either) matched NOTHING, so
+# dormant_stop never ran. It squatted 42011 after the 2026-12-18 reboot and
+# native qflix-seerr sat failed on EADDRINUSE for ~62 h.
+CONFIG_MOUNT_POINTS = ("/config", "/app/config")
+
 
 def _config_mount_slug(host: Host, pid: int) -> Optional[str]:
-    """The <x> of the ~/.apps/<x> bind-mounted at /config in *pid*'s container,
-    or None when unreadable / absent / not under ~/.apps.
+    """The <x> of the ~/.apps/<x> bind-mounted at a CONFIG_MOUNT_POINTS target
+    in *pid*'s container, or None when unreadable / absent / not under ~/.apps.
 
     The mount is the one POSITIVE identity a UCC container carries. sonarr and
     sonarr2 containers run the identical cmdline (/app/sonarr/bin/Sonarr
@@ -161,7 +169,7 @@ def _config_mount_slug(host: Host, pid: int) -> Optional[str]:
         return None
     for line in text.splitlines():
         f = line.split()
-        if len(f) > 4 and f[4] == "/config":
+        if len(f) > 4 and f[4] in CONFIG_MOUNT_POINTS:
             m = _APPS_ROOT_RE.search(f[3])
             if m:
                 return m.group(1)
