@@ -240,7 +240,9 @@ def test_selftest_command_passes(capsys):
 
 def test_refusals_are_rate_limited_in_the_log():
     lines = []
-    relay = R.Relay("unset", log=lines.append)
+    # allowed_uid given explicitly: this test is about log rate limiting, and the
+    # default (os.getuid()) does not exist on Windows, where the suite also runs.
+    relay = R.Relay("unset", allowed_uid=1000, log=lines.append)
     for _ in range(50):
         relay._note_refusal("peer uid 9999")
     assert len(lines) == 1, "a co-tenant port scan must not fill the log"

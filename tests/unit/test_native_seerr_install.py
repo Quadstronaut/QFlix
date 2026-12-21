@@ -1468,8 +1468,11 @@ def test_a_transient_is_active_error_mid_boot_is_not_a_death(box):
     """A busy user manager (D-Bus timeout) answers is-active with nothing and a
     non-zero exit: that is "unknown", and must never restore a healthy boot."""
     _pre_qflx111(box)
+    # Boot window 8 s, not 3: the fake only glitches while Seerr is still booting,
+    # and on a slow host (Windows Git Bash spawns ~1 s per poll) a 3 s window
+    # held only 2 polls, so the ">= 3 glitches" precondition failed spuriously.
     r = box.run("--refresh-preload", "--execute",
-                env={"FAKE_NATIVE_BIND_DELAY_S": "3", "FAKE_ISACTIVE_GLITCH": "6",
+                env={"FAKE_NATIVE_BIND_DELAY_S": "8", "FAKE_ISACTIVE_GLITCH": "6",
                      "QFLIX_STATUS_TIMEOUT_S": "20"})
     assert r.returncode == 0, r.stdout + r.stderr
     assert int((box.proc / "glitches").read_text()) >= 3     # the glitch really hit the wait
