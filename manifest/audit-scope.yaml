@@ -133,7 +133,7 @@ repo_areas:
 
   - id: A-root-config
     surface: S1
-    paths: [".gitignore", ".gitattributes", "versions.env", "Q.png", "renovate.json"]
+    paths: [".gitignore", ".gitattributes", "versions.env", "Q.png", "renovate.json", ".spec-mode.json"]
     covered_by: []
     note: >-
       .gitignore is load-bearing for this regime: it is the file that put the
