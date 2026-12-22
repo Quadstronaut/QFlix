@@ -119,12 +119,21 @@ repo_areas:
 
   - id: A-root-docs
     surface: S1
-    paths: ["README.md", "inventory.md", "CHANGELOG.md", "todo-after-claude.md", "CLAUDE.md"]
+    paths: ["README.md", "inventory.md", "CHANGELOG.md", "todo-after-claude.md", "CLAUDE.md", "SPECIFICATION.md"]
     covered_by: [C-06, C-08]
+
+  - id: A-specs
+    surface: S1
+    paths: ["specs/**"]
+    covered_by: []
+    note: >-
+      spec-mode working files (requirements, design, tasks) per spec. Process
+      documentation, not runtime code; the accepted result folds into the root
+      SPECIFICATION.md (A-root-docs). Enrolled with the first spec, QFLX-135.
 
   - id: A-root-config
     surface: S1
-    paths: [".gitignore", ".gitattributes", "versions.env", "Q.png", "renovate.json"]
+    paths: [".gitignore", ".gitattributes", "versions.env", "Q.png", "renovate.json", ".spec-mode.json"]
     covered_by: []
     note: >-
       .gitignore is load-bearing for this regime: it is the file that put the
