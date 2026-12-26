@@ -43,7 +43,7 @@ _One operator. One manifest. One maintenance window. Everything else is wires._
 | End-to-end canaries (`manifest/apps.yaml` `canaries:`) | **44** | movie · anime · mobile-ux · qbit-stall · sab-stall · bazarr-ingest · tdarr-pause-integrity · stream-cap-liveness · cron-liveness · unstick-rate · vlogs-stall · kometa-libraries · stale-log-watchdog · kometa-deploy-drift · prowlarr-indexer-health · prowlarr-app-sync · hardlink-integrity · library-container-sanity · plex-transcoder · plex-playback · plex-unmatched · plex-intro-markers · tautulli-plex-link · quota · newsletter-digest · thread-ceiling · tdarr-scanner · tdarr-healthcheck · tdarr-transcode-stall · ucc-gate-stuck · dash-asset-integrity · timer-liveness · deploy-drift · rea-liveness · arr-plex-parity · prowlarr-proxy-link-fatal · plex-decision-stable-file · seerr-arr-parity · vlogs-time-integrity · seerr-commit-tag · tdarr-loopback-bind · kuma-push-stall |
 | Kuma push monitors (manitoba-owned) | **86** | 30 manifest apps + 44 canaries + 1 pusher self-heartbeat + 1 fleet-aggregate + 1 "QFlix Reaper" + 1 "QFlix Audio Disposition" + 1 "qflix-anime-janitor" + 1 "QFlix Torrent Janitor" + 1 "QFlix Unknown Codec Stream" + 1 "QFlix Poster Janitor" + 1 "QFlix Collect" + 1 "QFlix Audit Regime" + 1 "QFlix Audit Live" + 1 "QFlix Entitlement Gate". ("34 canaries" here read stale against the **35** on the row above until 2026-08-24 — the guard only enforces the bolded total, so the breakdown drifted unseen.) "QFlix Poster Janitor" (declared 2026-08-24) is the newest and is `manifest_only` until `bootstrap-kuma-monitors.py` next runs on the box. 0 external: "QFlix Collect" was reclassified manitoba-owned on 2026-07-29 because the collector moved off the workstation onto the box on 2026-07-09, so the drift audit and `bootstrap-kuma-monitors.py` now treat it as mandatory. Its Kuma name still reads "(workstation)" — cosmetic only; renaming needs a coordinated live change. **All 74 are live** as of 2026-08-16: `manitoba-maint kuma audit` reported `manifest 78 / kuma 78 / matched 78, no drift` on 2026-08-08; the books stack was decommissioned 2026-08-16 and its four monitors deleted, taking both sides to 74. The three canary monitors declared 2026-08-03 ("Canary Prowlarr App Sync", "Canary Plex Unmatched", "Canary REA Liveness") were created by `bootstrap-kuma-monitors.py` on a subsequent deploy, as was "Canary Bazarr Ingest" (2026-08-06) — see [docs/audit-regime.md](docs/audit-regime.md). A freshly created monitor is born BOTH tokenless and mute, and both halves are repaired in the same bootstrap run: Bazarr Ingest came up `+ channels [1, 2] (was NONE)` and needed its push token captured by a live `getMonitor` round trip before the install smoke would pass (63/63). "Canary Seerr Arr Parity" (declared 2026-09-13, the Seerr/*arr cross-system reconciliation gap — spec section 4) is the newest and is `manifest_only` until `bootstrap-kuma-monitors.py` next runs on the box - a true finding while it lasts, not drift noise, and it is born BOTH mute and tokenless until that run reconciles both halves. |
 | Cron + systemd timers | **63** _(live count on the box, verified 2026-08-07 via `systemctl --user list-timers` — 46 tracked in `scripts/maint/systemd/` plus the 7 installer-generated units now declared in `manifest/jobs.yaml` via `unit:`, plus the 2 canary timers added 2026-08-07, plus `manitoba-maint-poster-janitor.timer` added 2026-08-24, plus `manitoba-maint-canary-arr-plex-parity.timer` added 2026-08-26, plus `manitoba-maint-canary-prowlarr-proxy-link-fatal.timer` added 2026-09-10, plus `manitoba-maint-canary-plex-decision-stable-file.timer` added 2026-09-12, plus `manitoba-maint-canary-seerr-arr-parity.timer` added 2026-09-13, plus `manitoba-maint-canary-seerr-commit-tag.timer` added 2026-10-20 (QFLX-58). `timer-liveness` asserts every declared one is loaded+active+scheduled: 54/54 at last run, 60 once stream-cap-liveness, poster-janitor, arr-plex-parity, prowlarr-proxy-link-fatal, plex-decision-stable-file and seerr-arr-parity deploy.)_ | window-aware (Mon 11–15 UTC drain) |
-| pytest suite (`tests/unit/`) | **1000+** | pure-Python, no SSH |
+| pytest suite (`tests/unit/`) | **4500+** | pure-Python, no SSH |
 | Notification channels | **1** | Discord webhook + operator @ping on error/critical |
 
 > [!NOTE]
@@ -95,7 +95,7 @@ flowchart LR
     comms[Listmonk + qflix-newsletter<br/>Mon 08:00 digest]:::seedbox
   end
 
-  kuma[(Uptime Kuma<br/>isolated netns · 69 push monitors)]:::kuma
+  kuma[(Uptime Kuma<br/>isolated netns · 86 push monitors)]:::kuma
   discord[Discord webhook<br/>operator @ping on error/critical]:::ext
 
   friends -->|HTTPS| nginx --> plex
@@ -153,15 +153,14 @@ Hardlinks are sacred — *arrs hardlink, never copy. `scripts/smoke-test.sh` ste
 flowchart TB
   classDef nightly fill:#0e1d33,stroke:#ff8c42,color:#f8fafc
   classDef weekly fill:#0a1628,stroke:#d4af37,color:#f8fafc
-  M[qflix-reaper<br/>daily 60-day autodelete]:::nightly
-  M -->|watched ≥60d + nobody else watched| del{eligible?}
+  M[qflix-reaper<br/>daily 45-day per-file retention]:::nightly
+  M -->|in Plex more than 45 days| del{eligible?}
   del -->|caps: 50 items / 30% per lib · audit manifest| fileDel[delete file + Plex item<br/>re-requestable via Seerr]
 
   R[Recyclarr<br/>weekly Sun 04:30]:::weekly --> trash[TRaSH-Guides → *arr quality profiles]
   K[Kometa<br/>daily 03:30]:::weekly --> meta[Plex-meta-manager → collections + posters]
   B[Buildarr<br/>nightly 04:30]:::nightly --> yaml[~/.apps/buildarr/buildarr.yml<br/>declarative *arr reconcile]
   U[Upgradinatorr<br/>weekly Sun 06:00]:::weekly --> stale[re-search 5+3+5+3 stale grabs]
-  PR[prune-text-libraries.sh<br/>nightly 04:00]:::nightly --> txt[ebook/audiobook/comic/manga<br/>>365d → delete + rescan]
 ```
 
 Recyclarr, Kometa, Buildarr, and Upgradinatorr are cron-class — no UI, just systemd timers firing oneshot services.
@@ -183,13 +182,13 @@ flowchart LR
   recovery -->|lifecycle.start ≤3 attempts| status
   recovery -->|still failing| notify[notify.py<br/>Discord + @operator ping]:::alert
 
-  C1[Canary movie · hourly]:::probe -->|push| K[(Kuma<br/>65 push monitors)]
+  C1[Canary movie · hourly]:::probe -->|push| K[(Kuma<br/>86 push monitors)]
   C2[Canary anime · hourly]:::probe -->|push| K
   C3[Canary plex-transcoder · 10min]:::probe -->|push| K
   C4[Canary mobile-ux · 15min]:::probe -->|push| K
   C5[Canary qbit-stall · every 15min]:::probe -->|push| K
   C6[Canary vlogs-stall · every 15min]:::probe -->|push| K
-  C7[+ 14 more canaries<br/>sab-stall · newsletter-digest · kometa-libraries · stale-log-watchdog · kometa-deploy-drift<br/>prowlarr-indexer-health · hardlink-integrity · tautulli-plex-link · quota<br/>thread-ceiling · tdarr-scanner · tdarr-healthcheck · ucc-gate-stuck · dash-asset-integrity]:::probe -->|push| K
+  C7[+ 38 more canaries, including<br/>sab-stall · newsletter-digest · kometa-libraries · stale-log-watchdog · kometa-deploy-drift<br/>prowlarr-indexer-health · hardlink-integrity · tautulli-plex-link · quota<br/>thread-ceiling · tdarr-scanner · tdarr-healthcheck · ucc-gate-stuck · dash-asset-integrity]:::probe -->|push| K
   push1 --> K
   K -->|status page| public[/HTTPS /status/manitoba/]
 ```
@@ -197,7 +196,7 @@ flowchart LR
 Each canary asserts a whole pipeline, not just liveness. Mobile-UX renders the public qflix-dash board and checks HTML size + the `/` → board redirect. Levels `error` and `critical` add the operator user-id from `secrets/discord-operator.id` as a `<@id>` mention in the Discord payload so the operator gets a push notification, not just an embed.
 
 > [!NOTE]
-> **Coverage is comprehensive** as of 2026-05-11 — every app in `manifest/apps.yaml` has a Kuma push monitor and reports continuously. `health.py` supports six probe kinds: `http_api`, `http_root` (both with optional `hostname` override for Docker-bridge-only services), `systemd_only`, `port_listen`, `import_check` (tilde-expanded), and `process_pattern` (pgrep-backed for raw processes like `unpackerr` and the Postgres `checkpointer` subprocess).
+> **Coverage is comprehensive** as of 2026-05-11 — every app in `manifest/apps.yaml` has a Kuma push monitor and reports continuously. `health.py` supports seven probe kinds: `http_api`, `http_root` (both with optional `hostname` override for Docker-bridge-only services), `systemd_only`, `systemd_oneshot` (scheduled jobs), `port_listen`, `import_check` (tilde-expanded), and `process_pattern` (pgrep-backed for raw processes like `unpackerr` and the Postgres `checkpointer` subprocess).
 
 </details>
 
@@ -320,14 +319,13 @@ defaults:
   kuma_recheck_delay_s: 90
 
 kuma_external_monitors:        # other-project monitors in the shared Kuma — excluded from "all up"
-  - "Quadstronix"
-  - "Quadstronix Node 1"
-  - "Quadstronix Node 2"
+  - "Some Other Project"       # example; the live list is empty
 
 apps:
   sonarr:
-    class: ucc                  # ucc | systemd | cron | library
-    ucc_slug: sonarr
+    class: systemd              # ucc | systemd | cron | library
+    unit: qflix-sonarr.service
+    ucc_slug: sonarr            # the dormant provider container it replaced
     kuma_monitor: "Sonarr"      # null = no Kuma monitor (still in manifest)
     parked: false               # true = pusher skips auto-heal
     health:
@@ -370,7 +368,7 @@ The pusher dispatches on `class` for both lifecycle ops and probe selection.
 
 ```text
 manifest/apps.yaml           # 30 apps + 44 canaries — single source of truth
-versions.env                 # pinned versions (Tdarr only — pin policy lifted 2026-05-09)
+versions.env                 # pinned versions (native apps, Tdarr, Node)
 inventory.md                 # live snapshot of every artifact on the seedbox
 
 docs/
@@ -396,6 +394,9 @@ scripts/
 apps/
   heartbeat-android/         # QFlix Heartbeat v2 — operator phone dashboard (Kotlin/Compose)
     provision.ps1            # one-shot key/hostkey/config push to the phone
+  qflix-dash/                # public home page (SvelteKit)
+
+scripts/ (continued)
   smoke-test.sh              # production smoke (~51 checks across the whole stack)
   smoke-test-plex.sh         # Plex-ecosystem-only smoke
   qflix-top.sh               # htop-style CPU/RAM viewer — your components vs other tenants
@@ -428,7 +429,7 @@ apps/
                              # test_doc_counts.py pins all three together.
 
 secrets/                     # gitignored — per-secret one-line files
-tests/                       # 2690 pytest tests (unit/) — pure-Python, no SSH;
+tests/                       # 4500+ pytest tests (unit/) — pure-Python, no SSH;
                              # plus 477 PowerShell cases (local-llm/) guarding
                              # the REA alerting layer, run by the `pwsh` CI job
 ```
