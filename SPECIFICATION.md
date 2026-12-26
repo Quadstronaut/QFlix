@@ -1,8 +1,152 @@
 # QFlix specification (as-built baseline)
 
-This file records what QFlix does today. It was measured against the code at commit 7f7e68ae and the live box on 2026-12-21 (spec QFLX-135). Nothing here changes behaviour. Later specs cite it as `Baseline: changes FR-...`. Every requirement carries a `Satisfied by` line naming the code that meets it.
+This file describes what QFlix is, how it is built and what it does today. The requirements were first measured against the code at commit 7f7e68ae and the live box on 2026-12-21 (QFLX-135). The other sections, and the requirements marked "added", were checked against the code at commit 16933802 on 2026-12-25 (QFLX-136). Nothing here changes behaviour. Later specs cite it as `Baseline: changes FR-...`. Every requirement carries a `Satisfied by` line naming the code that meets it.
 
-Release bar and operating rules live in `CLAUDE.md`.
+Operating rules live in `CLAUDE.md`. Real hostnames never appear here; `seedbox.example.com` stands for the box.
+
+Status: waiting for operator approval.
+
+## Summary
+
+QFlix is a private streaming service that one person runs for friends and family. A member asks for a movie or show, it is found, downloaded, converted so it plays on any device, and appears in Plex, usually without anyone touching it.
+
+It runs on one rented, shared Ultra.cc server (the "box") with no administrator rights. Because one person runs it, most of the code in this repo is not the apps. It is the system that keeps the apps alive: it checks them every minute, repairs them, cleans up old media, controls who has access, and only calls the operator when members would notice.
+
+| In numbers | |
+|---|---|
+| Apps in the manifest | 30: 18 native services, 10 scheduled jobs, 1 provider-managed app (Plex), 1 library |
+| End-to-end checks (canaries) | 44 |
+| Monitors in Uptime Kuma | 86, of which 13 page the operator |
+| Media kept | 45 days per file |
+| Release state | Maintenance: bug fixes and dependency updates only |
+
+## Scope
+
+In scope:
+
+- Requests, downloads, subtitles, conversion and playback for movies, shows and anime.
+- Health checks, self-repair, a weekly maintenance window, and drift checks against this repo.
+- Retention, disk quota defence and library clean-up.
+- Access that follows membership, a weekly newsletter, and a public home page.
+- Operator tools on the workstation and the phone.
+
+Not in scope:
+
+- New apps or features. The product is stable.
+- Bringing back retired services. `CLAUDE.md` lists them.
+- Moving to the larger server slot. That work has its own branch and starts only when the operator says so.
+- Showing anyone what a member watches. This is a permanent rule, not a missing feature.
+- Being a Starhold product. QFlix is personal.
+
+## Users
+
+| User | What they do | What they touch |
+|---|---|---|
+| Member | Requests titles, watches, checks if QFlix is up, asks for help, reads the weekly email | Seerr, Plex, the home page, email |
+| Operator | Gets paged for member-facing faults, invites people, deploys fixes | Discord, SSH tunnel, workstation tools, phone app |
+| Claude | Investigates and fixes under the rules in `CLAUDE.md` | This repo, the workstation tools, the phone fixer |
+
+Members never sign in to the box or to an admin page.
+
+## Architecture
+
+```mermaid
+flowchart TB
+  member([Member])
+  operator([Operator])
+
+  subgraph BOX["Ultra.cc box, one unprivileged user"]
+    proxy[User nginx: public pages]
+    dash[Home page: qflix-dash]
+    seerr[Seerr: requests]
+    plex[Plex: playback]
+    arr[Sonarr x2, Radarr x2, Prowlarr, Bazarr x2]
+    dl[qBittorrent, SABnzbd, Unpackerr]
+    tdarr[Tdarr: convert to a format every device plays]
+    lib[(Media library)]
+    maint[manitoba-maint: probe, repair, window, canaries]
+    jobs[Scheduled jobs: retention, janitors, access gate, newsletter]
+    kuma[(Uptime Kuma: 86 push monitors)]
+    logs[(VictoriaLogs: 90 days)]
+  end
+
+  indexers[Indexers, Usenet provider]
+  ent[Entitlement service]
+  discord[Discord]
+  pc[Workstation: tunnel, tool server, weekly log audit]
+  phone[Phone: QFlix Admin app]
+
+  member --> proxy
+  proxy --> dash & seerr & plex
+  seerr --> arr --> dl --> lib --> plex
+  arr --> indexers
+  tdarr --> lib
+  maint -->|every 60 s| kuma
+  maint -->|restart, roll back| arr
+  jobs --> lib
+  jobs --> ent
+  arr --> logs
+  maint -->|only member-facing faults| discord --> operator
+  operator --> pc & phone
+  pc -->|SSH| maint
+  phone -->|SSH, one fixed command| maint
+```
+
+Main design decisions:
+
+1. **One file declares everything.** `manifest/apps.yaml` names every app, canary and paging monitor. The daemon, the installers, the audits and the document tests all read it.
+2. **Status is pushed, not pulled.** Uptime Kuma runs in its own network space and cannot reach the apps. The pusher sends results to Kuma, and repair starts from the pusher itself.
+3. **Apps run natively.** Twelve apps left the provider's containers for user services with pinned versions. Plex is the only app the provider still manages. The old containers stay installed but asleep, and FR-PAR-01 and FR-PAR-02 stop them from waking up next to the native copy.
+4. **Every concern is its own job.** Each has its own module, timer and monitor, so one failure cannot hide another.
+5. **When unsure, do nothing to members.** An unknown access answer changes nothing. An unknown file age keeps the file.
+6. **Nothing essential depends on the workstation.** The collector and log ingest moved to the box. The workstation adds a second opinion and convenience.
+
+### Main flows
+
+**A request becomes something to watch**
+
+1. A member requests a title in Seerr.
+2. Seerr tells the matching Sonarr or Radarr. Anime has its own pair.
+3. Prowlarr searches the indexers. The grab goes to SABnzbd (Usenet, preferred for shows) or qBittorrent.
+4. The file is hardlinked or moved into the library, and Bazarr adds subtitles.
+5. Plex shows it. Tdarr converts it if a common device could not play it directly.
+6. Stuck downloads are replaced (FR-LIB-05). Titles that stay missing get wider searches (FR-LIB-06).
+
+**A fault is repaired**
+
+1. The pusher probes every app each minute. Canaries test whole paths, such as real playback.
+2. After three failed probes, recovery restarts the app up to three times.
+3. If that fails and an older version is known, recovery rolls back once.
+4. If it still fails and members would notice, Discord pages the operator once. Everything else waits for the Monday summary.
+
+**Old media leaves**
+
+1. The reaper runs daily and deletes files more than 45 days old.
+2. Seerr is reconciled, so a member can request the title again.
+3. At 90% of the disk quota, the quota canary runs the reaper early.
+
+**Access follows membership**
+
+1. The operator invites a person in Plex and adds them to the private member list.
+2. Every 15 minutes the gate asks the entitlement service: yes, no, or unknown.
+3. Yes opens the libraries and requests. No starts a grace period and then reduces access. Unknown changes nothing.
+
+## Repository map
+
+| Path | Purpose |
+|---|---|
+| `manifest/` | `apps.yaml` (apps, canaries, paging), `jobs.yaml` (79 jobs and the monitor that watches each), audit and policy lists |
+| `versions.env` | Pinned app versions |
+| `scripts/maint/` | The `manitoba-maint` daemon, retention, janitors, access gate, audits, collector |
+| `scripts/canaries/` | One script per canary |
+| `scripts/configure/`, `scripts/install/` | Numbered installers, run from the workstation |
+| `scripts/mcp/` | Helpers on the box for the tool server, the phone and missing-title jobs |
+| `scripts/local/`, `scripts/local-llm/` | Workstation tool server, weekly log audit, workstation backup |
+| `scripts/qflix-newsletter/` | Weekly email |
+| `apps/qflix-dash/` | Public home page (SvelteKit) |
+| `apps/heartbeat-android/` | QFlix Admin phone app (Kotlin) |
+| `tests/` | Python and PowerShell tests |
+| `docs/` | Runbooks, incidents and earlier designs |
 
 ## Requirements
 
@@ -306,3 +450,215 @@ Release bar and operating rules live in `CLAUDE.md`.
   - THE SYSTEM SHALL accept changes to master only through a pull request with green `pytest`, `audit` and `pwsh` checks.
   - WHEN `240-maintenance-install.sh` deploys THE SYSTEM SHALL ship the maintenance system and fail unless its install smoke passes, including a scheduled timer and a push token for every canary.
   - THE SYSTEM SHALL not run deploys during the maintenance window.
+
+### FR-APP-04 App lifecycle commands (added)
+
+- Satisfied by: `scripts/maint/lib/lifecycle.py`, `scripts/maint/lib/cli.py`, `scripts/lib/appctl`
+- Story: As the operator, I want one command for every app, so that I do not need to know how each one is hosted.
+- Acceptance:
+  - WHEN start, stop, restart or status is asked of an app THE SYSTEM SHALL use the user service for a `systemd` app and the provider command for a `ucc` app.
+  - WHEN start, stop or restart is asked of a `cron` or `library` app THE SYSTEM SHALL answer "not applicable" and change nothing.
+
+### FR-APP-05 Upgrades and version pins (added)
+
+- Satisfied by: `scripts/maint/lib/lifecycle.py` (`upgrade`), `versions.env`, `scripts/maint/app-upgrade-all.sh`
+- Story: As the operator, I want upgrades that undo themselves, so that a bad release does not become an outage.
+- Acceptance:
+  - WHEN an app is upgraded without a version THE SYSTEM SHALL use its pin, and IF the version is above the declared ceiling THEN THE SYSTEM SHALL refuse.
+  - WHEN an upgraded app fails its health check and a previous version is known THE SYSTEM SHALL return to that version and record the result. Provider-managed apps have no rollback, because the provider picks the version.
+  - WHILE an app that recently moved to a native service is in its soak period THE SYSTEM SHALL skip its upgrades, and IF the soak date is unreadable THEN THE SYSTEM SHALL also skip them.
+  - WHEN the weekly provider sweep runs THE SYSTEM SHALL upgrade one app at a time and never touch a dormant container or Postgres.
+
+### FR-APP-06 Provider maintenance (added)
+
+- Satisfied by: `scripts/maint/lib/ucc.py`, `scripts/maint/lib/ucc_response.py`, `scripts/maint/lib/deep_check.py`
+- Story: As a member, I want to be told when the hosting company is doing maintenance, so that I do not think QFlix is broken.
+- Acceptance:
+  - THE SYSTEM SHALL check every 5 minutes whether the provider blocks app starts.
+  - WHEN one check finds the block THE SYSTEM SHALL post an incident on the status page, email subscribers and note it in Discord.
+  - WHEN three checks in a row find it gone THE SYSTEM SHALL remove the incident, send the "complete" email and check every app.
+  - IF a check cannot get an answer THEN THE SYSTEM SHALL keep the last known state.
+
+### FR-APP-07 Configuration sync (added)
+
+- Satisfied by: `manifest/apps.yaml` (`recyclarr`, `buildarr`, `kometa`, `upgradinatorr`), `scripts/configure/50-buildarr-install.sh`, `scripts/configure/55-kometa-install.sh`, `scripts/configure/56-recyclarr-install.sh`
+- Story: As the operator, I want app settings and collections kept in shape by jobs, so that they do not drift by hand.
+- Acceptance:
+  - THE SYSTEM SHALL sync quality profiles weekly (Recyclarr, Sunday 04:30 UTC), app settings daily (Buildarr, 04:30 UTC) and Plex collections daily (Kometa, 03:30 UTC).
+  - WHEN one of these jobs fails THE SYSTEM SHALL turn its own monitor red.
+
+### FR-LOG-01 Central log store (added)
+
+- Satisfied by: `scripts/maint/qflix-vlogs-ingest.py`, `scripts/maint/systemd/victorialogs.service`, `scripts/canaries/vlogs-stall.sh`, `scripts/canaries/vlogs-time-integrity.sh`
+- Story: As the operator, I want every app's log in one searchable place, so that I can explain a fault after it happened.
+- Acceptance:
+  - THE SYSTEM SHALL collect new lines from every managed app log every 5 minutes and keep them for 90 days.
+  - THE SYSTEM SHALL remember its position in each log, so that a line is not stored twice in normal running.
+  - THE SYSTEM SHALL serve the log store on the box's loopback address only.
+  - WHEN no log line arrived for 15 minutes, or a tracked app had none for 30 minutes, THE SYSTEM SHALL red the vlogs-stall canary.
+
+### FR-LOG-02 Hourly collector (added)
+
+- Satisfied by: `scripts/maint/qflix-collect.py`, `scripts/mcp/unstick.py`
+- Story: As the operator, I want an hourly record of queues and downloads, so that stuck items are found and replaced while I am away.
+- Acceptance:
+  - THE SYSTEM SHALL take a snapshot every hour, compare the last three, and replace at most 10 stuck downloads a day.
+  - IF the matching Sonarr or Radarr is red THEN THE SYSTEM SHALL refuse to replace anything on it.
+  - THE SYSTEM SHALL keep snapshots 30 days, collected logs 7 days and events 365 days.
+
+### FR-WS-01 Workstation tool server (added)
+
+- Satisfied by: `scripts/local/qflix-mcp/qflix_mcp.py`
+- Story: As the operator, I want Claude to read QFlix's state through fixed tools, so that questions do not need raw server access.
+- Acceptance:
+  - THE SYSTEM SHALL offer 14 tools: status, app queues, torrents, torrent history, stale items, recent events, app logs, log search, list of log sources, Plex libraries, refresh, search for missing, diagnose stuck and replace stuck.
+  - WHEN an answer comes from an old snapshot THE SYSTEM SHALL say so in the answer.
+
+### FR-WS-02 Weekly log audit on the workstation (added)
+
+- Satisfied by: `scripts/local-llm/qflix-rea.ps1`, `manifest/rea-noise-classes.yaml`
+- Story: As the operator, I want a second opinion on the logs each week, so that problems no canary covers still surface.
+- Acceptance:
+  - THE SYSTEM SHALL read the logs with local models every Monday from 12:00 workstation time and retry hourly until it has a verdict or midnight comes.
+  - WHEN fewer than two models agree on a finding THE SYSTEM SHALL record it and SHALL NOT report it as a fault.
+  - FR-AUD-04 watches this job from the box.
+
+### FR-PHONE-01 QFlix Admin app (added)
+
+- Satisfied by: `apps/heartbeat-android/`, `scripts/mcp/dispatch.py`, `scripts/configure/provision-admin-key.sh`
+- Story: As the operator, I want to see and restart QFlix from my phone, so that a fault does not wait until I am home.
+- Acceptance:
+  - WHEN the phone's key signs in THE SYSTEM SHALL run one fixed program that accepts only its own list of actions: status, quota, list apps, start, stop, restart, search for missing, replace a stuck download, library check and logs.
+  - THE SYSTEM SHALL offer no action that returns viewing sessions, watch history or any member's name.
+  - WHEN logs are asked for THE SYSTEM SHALL allow only apps whose logs hold no member identity, and refuse Plex, Seerr, Tautulli, Listmonk and nginx.
+  - WHILE the provider blocks starts THE SYSTEM SHALL say so instead of failing without a reason.
+
+### FR-PHONE-02 Fix from the phone (added)
+
+- Satisfied by: `apps/heartbeat-android/` (`RoutineFire.kt`, `FixScreen.kt`), `docs/superpowers/specs/2026-10-21-phone-fixer-design.md`
+- Story: As the operator, I want to describe a fault on my phone and have it fixed with my workstation off.
+- Acceptance:
+  - WHEN a prompt is sent from the Fix page THE SYSTEM SHALL start a Claude cloud session and return its link.
+  - THE SYSTEM SHALL keep the start token in the app's private storage and out of this repo.
+  - THE SYSTEM SHALL reach the box only through a private workflow that refuses to run during the Monday window.
+
+### FR-DASH-02 Member sign-in and support (added)
+
+- Satisfied by: `apps/qflix-dash/src/lib/server/` (`session.ts`, `membership.ts`, `support.ts`), `apps/qflix-dash/src/routes/api/`
+- Story: As a member, I want to ask for help from the home page, so that I do not need another account.
+- Acceptance:
+  - WHEN a person signs in with Plex THE SYSTEM SHALL allow support messages only if Plex, or Seerr as fallback, lists them as a member; any lookup error SHALL count as "not a member".
+  - THE SYSTEM SHALL keep the sign-in for 30 minutes in a signed cookie and store no session on the server.
+  - WHEN a support message is sent THE SYSTEM SHALL deliver it to the operator in Discord.
+
+### FR-PUB-01 Invite page figures (added)
+
+- Satisfied by: `scripts/maint/qflix-stats.py`, `scripts/maint/qflix-stats-serve.sh`
+- Story: As an invited person, I want to see what the library holds before I join.
+- Acceptance:
+  - WHEN the invite page's server connects with its key THE SYSTEM SHALL return library figures and ignore any other command.
+
+### FR-BAK-01 Backups (added)
+
+- Satisfied by: `scripts/maint/prune-app-backups.sh`, `scripts/local-llm/backup-untracked.ps1`
+- Story: As the operator, I want old backups trimmed and unversioned files protected, so that a disk fault does not lose the setup.
+- Acceptance:
+  - THE SYSTEM SHALL keep the newest 3 provider backup archives per app and remove older ones every Sunday at 03:30 UTC.
+  - THE SYSTEM SHALL copy and verify the workstation files that this repo leaves out.
+  - Known limit: see "Known gaps", item 1.
+
+### FR-AUD-05 Smoke test (added)
+
+- Satisfied by: `scripts/smoke-test.sh`, `scripts/smoke-test-plex.sh`
+- Story: As the operator, I want one command that tests the running service, so that I know a deploy worked.
+- Acceptance:
+  - WHEN `scripts/smoke-test.sh` runs THE SYSTEM SHALL check indexers, app-to-downloader links, disk quota, the home page and the maintenance system, and exit non-zero on a critical failure.
+
+### FR-DEP-02 Seerr build (added)
+
+- Satisfied by: `.github/workflows/seerr-artifact.yml`, `versions.env`
+- Story: As the operator, I want Seerr built for this box, so that it runs natively at a pinned version.
+- Acceptance:
+  - WHEN the Seerr pin changes on master THE SYSTEM SHALL build and start it inside the box's own operating system version, publish it once as release `seerr-v<version>`, and check the published file against the pin.
+
+## Public pages
+
+| Page | Who | Protection |
+|---|---|---|
+| Home page `/` | Anyone | Public by design; no member data |
+| Plex | Members | Plex account |
+| Seerr | Members | Plex account |
+| Status page, FAQ, newsletter archive | Anyone | Public by design |
+| Tautulli | Operator | Its own sign-in; it holds viewing history |
+| Everything else (Sonarr, Radarr, Prowlarr, qBittorrent, Listmonk admin, Kuma admin) | Operator | See `docs/internal-app-tunnels.md`; the supported way in is the SSH tunnel |
+
+## Schedule
+
+UTC unless noted.
+
+| When | Job |
+|---|---|
+| Every minute | App probes |
+| Every 5 minutes | Log collection, provider maintenance check |
+| Every 15 minutes | Access gate |
+| Hourly | Collector, deploy-drift canary, stuck-download check |
+| Daily 03:00 to 07:30 | Library moves 03:00, unknown-codec clean-up 04:00, audio 04:30, retention 05:00, torrents 05:30, posters and specials 06:00, code audit 06:30, missing search 07:00, quality fallback 07:30 |
+| 02:45, 08:45, 14:45, 20:45 | Live audit |
+| Sunday | Backup trim 03:30, app audit 04:00, quality profiles 04:30 |
+| Monday 11:00 to 15:00 | Maintenance window; no other box work |
+| Monday 15:00 (08:00 Phoenix) | Newsletter |
+
+## Data
+
+| Data | Where | Kept |
+|---|---|---|
+| Movies and shows | Media library on the box | 45 days per file, unless excluded or tagged `permanent` |
+| App settings and databases | `~/.apps/<app>` on the box | While the app exists |
+| Maintenance state, ledgers, deletion records | `~/.opt/maint` on the box | Durable; the first place to look after a fault |
+| App logs | VictoriaLogs on the box | 90 days |
+| Hourly snapshots | `~/.opt/qflix-collect` on the box | 30 days |
+| Newsletter posters | Public web folder on the box | 30 days |
+| Member list | Private file, never in this repo | While they are a member |
+| Newsletter addresses | Listmonk database | Unsubscribed when membership ends |
+
+## Configuration and secrets
+
+- Apps, checks and paging: `manifest/apps.yaml`. Versions: `versions.env`.
+- Secrets: one value per file in the untracked `secrets/` folder on the workstation and `~/secrets/` on the box. `docs/secrets-convention.md` lists the names, and `docs/rotation-runbook.md` says how to change them.
+- Live deletes are switched on by small service overrides that exist only on the box, so a fresh install deletes nothing until the operator arms it.
+
+## External services
+
+Ultra.cc (hosting), Plex, the indexers and one Usenet provider, Discord, TMDB (posters), GitHub (code, tests, Seerr build), the entitlement service, a mail provider for Listmonk, and Claude (newsletter blurb, phone fixer). If any of these stops, the apps on the box keep running with what they have.
+
+## Security and privacy
+
+- Member viewing activity is never shown, reported or published (FR-PRIV-01).
+- This repo is public. Tests refuse member details and real hostnames (FR-PRIV-01).
+- Nothing runs with administrator rights. The box does not offer them.
+- The phone and the invite page have their own keys, each tied to one fixed program.
+- Admin access is by SSH only. Wrong user names trigger the provider's ban, so tools never guess them.
+
+## Build, test and deploy
+
+1. Work on a branch and open a pull request. `pytest`, `audit` and `pwsh` must pass.
+2. Full local proof: `bash tests/run.sh -q`.
+3. Deploy from the workstation with `scripts/configure/240-maintenance-install.sh`, never during the Monday window.
+4. The deploy-drift canary confirms the box equals master.
+
+The release bar is in `CLAUDE.md`. In short: tests green on master; master, GitHub and the box on the same commit; canaries green; dependency updates merged.
+
+## Known gaps
+
+1. **App databases have no copy off the box.** Sonarr, Radarr, Prowlarr, Bazarr and Tautulli make their own backups, but on the same disk. Seerr, Listmonk's Postgres and SABnzbd have had no new backup archive since they left the provider's containers in October 2026 (checked 2026-12-25). Losing the box would lose requests, subscriptions and history.
+2. **The log store holds member identity.** Seerr, Tautulli, Plex and Listmonk write member names or addresses into their own logs, and FR-LOG-01 copies those logs unchanged. Only the operator can read the store, but the workstation tools can return those lines, which goes against FR-PRIV-01.
+3. **The wiki is out of date.** It was last updated in August 2026, and most of its counts are wrong.
+4. **There is no license file** in this public repo.
+5. **The release-tag process is dormant.** It waits for a second server that does not exist.
+
+## Open questions
+
+- **Q1. Fix the two gaps that matter (items 1 and 2)?** Options: (a) fix both; (b) only one; (c) accept them. Recommendation: (a). Backups: a nightly encrypted copy of the app databases to storage outside the box. Logs: leave those four apps out of the log store, or remove the member fields first.
+- **Q2. The wiki?** Options: (a) retire it and point to this file and the README; (b) update it by hand. Recommendation: (a).
+- **Q3. A license?** Options: (a) none, so all rights stay reserved; (b) an open license. Recommendation: (a).
+- **Q4. The dormant release-tag process?** Options: (a) keep it as is; (b) remove it. Recommendation: (a), because it costs nothing.
