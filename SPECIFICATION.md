@@ -651,14 +651,14 @@ The release bar is in `CLAUDE.md`. In short: tests green on master; master, GitH
 ## Known gaps
 
 1. **App databases have no copy off the box.** Sonarr, Radarr, Prowlarr, Bazarr and Tautulli make their own backups, but on the same disk. Seerr, Listmonk's Postgres and SABnzbd have had no new backup archive since they left the provider's containers in October 2026 (checked 2026-12-25). Losing the box would lose requests, subscriptions and history.
-2. **The log store holds member identity.** Seerr, Tautulli, Plex and Listmonk write member names or addresses into their own logs, and FR-LOG-01 copies those logs unchanged. Only the operator can read the store, but the workstation tools can return those lines, which goes against FR-PRIV-01.
+2. **Nothing keeps member identity out of the log store.** FR-LOG-01 copies the Seerr, Tautulli, Plex and Listmonk logs unchanged, and the workstation tools return the lines as they are. A count on 2026-12-25 found no member name or email in the stored lines, so this is a missing guard and not a leak. Being fixed: QFLX-137.
 3. **The wiki is out of date.** It was last updated in August 2026, and most of its counts are wrong.
 4. **There is no license file** in this public repo.
 5. **The release-tag process is dormant.** It waits for a second server that does not exist.
 
 ## Open questions
 
-- **Q1. Fix the two gaps that matter (items 1 and 2)?** Options: (a) fix both; (b) only one; (c) accept them. Recommendation: (a). Backups: a nightly encrypted copy of the app databases to storage outside the box. Logs: leave those four apps out of the log store, or remove the member fields first.
+- **Q1. Fix the two gaps that matter (items 1 and 2)?** Answered by the operator 2026-12-25: fix both. Logs: QFLX-137. Backups: a nightly encrypted copy of the app databases outside the box, with its own specification.
 - **Q2. The wiki?** Options: (a) retire it and point to this file and the README; (b) update it by hand. Recommendation: (a).
 - **Q3. A license?** Options: (a) none, so all rights stay reserved; (b) an open license. Recommendation: (a).
 - **Q4. The dormant release-tag process?** Options: (a) keep it as is; (b) remove it. Recommendation: (a), because it costs nothing.
