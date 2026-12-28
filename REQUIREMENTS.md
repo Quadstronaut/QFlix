@@ -419,7 +419,7 @@ The numbered requirements, and nothing else. A job that needs requirements or ta
 - Acceptance:
   - THE SYSTEM SHALL keep the newest 3 provider backup archives per app and remove older ones every Sunday at 03:30 UTC.
   - THE SYSTEM SHALL copy and verify the workstation files that this repo leaves out.
-  - Known limit: see "Known gaps", item 1.
+  - Known limit: the app database backups stay on the same disk as the apps (SPECIFICATION.md, "Known gaps", item 1).
 
 ### FR-AUD-05 Smoke test (added)
 
