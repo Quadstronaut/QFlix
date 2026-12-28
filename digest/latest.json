@@ -1,6 +1,6 @@
 {
-  "week_of": "2026-12-21",
-  "generated_at": "2026-12-21T14:09:13Z",
-  "since": "2026-12-14T14:09:13Z",
-  "html": "<p>Behind the scenes this week, we fine-tuned some of our automatic health checks \u2014 including one that was flagging the request system as unwell when it was actually running just fine. Fewer false alarms means our team spots real issues faster, keeping things running smoothly for you. A few other small reliability tune-ups round things out. \ud83c\udfac</p>"
+  "week_of": "2026-12-28",
+  "generated_at": "2026-12-28T14:09:03Z",
+  "since": "2026-12-21T14:09:05Z",
+  "html": "<p>A quiet week behind the scenes \u2014 our team spent it on paperwork and testing rather than big changes, so there's nothing flashy to report. Everything kept humming along just as it should. \ud83c\udfac</p>"
 }
