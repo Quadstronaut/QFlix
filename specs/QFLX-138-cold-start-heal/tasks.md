@@ -26,7 +26,7 @@ Each task is one agent run: under 10 files, one check command. Tasks with no `ne
   - tier: standard
   - type: code
 
-- [ ] **T3** FAQ status link, FAQ drift check, safe smoke test
+- [x] **T3** FAQ status link, FAQ drift check, safe smoke test
   - covers: FR-DEP-01
   - files: `scripts/data/qflix-faq.html`, `README.md`, `docs/internal-app-tunnels.md`, `scripts/canaries/deploy-drift.sh`, `scripts/smoke-test-plex.sh`, `tests/unit/test_member_links_and_smoke.py`
   - check: `python -m pytest tests/unit/test_member_links_and_smoke.py -q`
