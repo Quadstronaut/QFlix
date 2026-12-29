@@ -45,6 +45,11 @@
 # its generator were deleted when that stack was decommissioned. An exemption
 # outliving the file it excused is itself a hiding place, so it went too.
 #
+# THE FAQ DOCUMENT (QFLX-138)
+# ~/www/qflix-faq/index.html is outside ~/scripts, so it sat stale for months
+# unseen. It is compared to scripts/data/qflix-faq.html at REF after the same
+# host substitution scripts/configure/60-www-images.sh applies.
+#
 # Stage labels (stderr -> Kuma msg=):
 #   src-missing        the source checkout is absent or not a git repo
 #   fetch-failed       could not reach origin; comparison would be against a
@@ -53,6 +58,7 @@
 #   deploy-orphan      >=1 deployed file has no counterpart in git
 #   deploy-unshipped   >=1 deployed configure/ script no installer ships
 #                      (a hand copy; the workstation runs it, not the box)
+#   deploy-faq-drift   the served FAQ is missing or differs from origin/master
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
@@ -163,6 +169,20 @@ if [ "$unshipped" -gt 0 ]; then
   exit 1
 fi
 
+# QFLX-138: the served FAQ, after the host substitution of phase 60-www-images.
+if git -C "$SRC" cat-file -e "$REF:scripts/data/qflix-faq.html" 2>/dev/null; then
+  FAQ=${QFLIX_FAQ_DEPLOYED:-$HOME/www/qflix-faq/index.html}
+  FAQ_HOST=$(cat "$HOME/secrets/seedbox.host" 2>/dev/null || echo "quadstronaut.seedbox.example.com")
+  a=$(md5sum < "$FAQ" 2>/dev/null | cut -d" " -f1)
+  b=$(git -C "$SRC" show "$REF:scripts/data/qflix-faq.html" \
+    | sed "s/quadstronaut\.seedbox\.example\.com/$FAQ_HOST/g" | md5sum | cut -d" " -f1)
+  if [ "$a" != "$b" ]; then
+    printf "STAGE=deploy-faq-drift msg=served-faq-differs-from-%s(%s)-run-configure-60-www-images file=%s\n" \
+      "$REF" "$REFSHA" "$FAQ" >&2
+    exit 1
+  fi
+fi
+
 # QFLX-20 (spec 5.8, review O-6): the loops above only see *.py / *.sh under
 # ~/scripts. The deployed manifest + jobs ledger (~/.opt/maint), ~/bin/appctl
 # and the user units are outside that scope, so a UCC->native flip that was
@@ -177,7 +197,7 @@ if [ "$PRC" -ne 0 ]; then
   exit 1
 fi
 
-printf "PASS: deploy-drift - %d deployed files match %s (%s); %d generated skipped; manifest+appctl+units match\n" \
+printf "PASS: deploy-drift - %d deployed files match %s (%s); %d generated skipped; manifest+appctl+units+faq match\n" \
   "$match" "$REF" "$REFSHA" "$skipped"
 ') || RC=$?
 RC=${RC:-0}

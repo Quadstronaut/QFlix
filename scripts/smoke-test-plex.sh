@@ -107,9 +107,10 @@ else
   record "plexapi-identifier-pinned" fail "~/.config/plexapi/config.ini missing or no identifier"
 fi
 
-# B9. kill_stream.sh dry run (--max 0)
-echo "B9. kill_stream.sh --max 0"
-KS_EXIT=$(sshm "~/scripts/plex/kill_stream.sh --max 0 >/dev/null 2>&1; echo \$?" 2>/dev/null || echo "fail")
+# B9. kill_stream.sh dry run. --dry-run is required: --max 0 alone stops
+# every live stream.
+echo "B9. kill_stream.sh --dry-run --max 0"
+KS_EXIT=$(sshm "~/scripts/plex/kill_stream.sh --dry-run --max 0 >/dev/null 2>&1; echo \$?" 2>/dev/null || echo "fail")
 if [ "$KS_EXIT" = "0" ]; then
   record "kill-stream-dry-run" pass "exit 0"
 else
