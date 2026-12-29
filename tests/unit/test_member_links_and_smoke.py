@@ -98,8 +98,10 @@ def test_canary_body_reports_a_stale_faq(tmp_path):
 
     current = files["scripts/data/qflix-faq.html"].replace(PLACEHOLDER, "slot.example.net")
     faq.write_bytes(current.encode())
+    # The fixture has no manifest, so a current FAQ is proven by the canary
+    # getting past it to the parity leg that follows.
     r = run()
-    assert r.returncode == 0, r.stderr
+    assert "deploy-faq-drift" not in r.stderr and "STAGE=deploy-parity" in r.stderr, r.stderr
 
     faq.write_bytes((current + "<p>old</p>\n").encode())
     r = run()
