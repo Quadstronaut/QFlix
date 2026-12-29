@@ -22,7 +22,7 @@ individual commands below.
 | qflix-dash (public board) | `https://<fqdn>/` (root redirect) | `https://<fqdn>/board/private` (htpasswd) |
 | Tautulli (read-only stats) | `https://<fqdn>/tautulli/` | n/a |
 | Listmonk (campaign archive) | `https://<fqdn>/listmonk/campaign/<uuid>` | tunnel: `localhost:42014` |
-| Kuma (public status page) | `https://<fqdn>/status/manitoba` | `localhost:42005` |
+| Kuma (public status page) | `https://uptimekuma-<fqdn>/status/public` | `localhost:42005` |
 
 **Seerr note:** the kickoff lists Seerr as PUBLIC. Post-2026-05-11 install,
 Seerr runs as a Docker container (`seerr-quadstronaut`) on port 42011 with
