@@ -1,8 +1,10 @@
 ---
 spec: QFLX-138-cold-start-heal
 phase: tasks
-status: draft
+status: approved
 variant: quick
+approved: 2026-12-29
+body_sha: 7e0ecaff87cca2dce0967e20c89d08a89560dacc7ab43fd5bf7831942e668e68
 ---
 # Cold start: self-heal must not slow it down: tasks
 
