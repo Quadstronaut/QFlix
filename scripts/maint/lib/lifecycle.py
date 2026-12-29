@@ -267,6 +267,42 @@ def auto_restarts(app: App) -> Optional[int]:
         return None
 
 
+def start_age_s(app: App) -> Optional[float]:
+    """Seconds since a systemd-class unit last left `inactive`, else None.
+
+    QFLX-138: recovery gives a young unit time to open its port. Only a unit
+    that is active or activating and that systemd has not auto-restarted
+    (NRestarts 0) has an age; None means "no grace": not systemd class, dry
+    run, failed/inactive, restarted since its last start, or unreadable.
+    The timestamp is CLOCK_MONOTONIC microseconds, the clock time.monotonic()
+    reads on Linux."""
+    if app.class_ != "systemd" or _pending_swap(app):
+        return None
+    unit = app.raw.get("unit") or ""
+    if not unit or _dry_run():
+        return None
+    try:
+        r = _run(["systemctl", "--user", "show",
+                  "-p", "ActiveState", "-p", "NRestarts",
+                  "-p", "InactiveExitTimestampMonotonic", unit],
+                 _timeout(app, None))
+        if not r.ok:
+            return None
+        props = dict(ln.strip().split("=", 1)
+                     for ln in r.stdout.splitlines() if "=" in ln)
+        if props["ActiveState"] not in ("active", "activating"):
+            return None
+        if int(props["NRestarts"]) != 0:
+            return None
+        since_us = int(props["InactiveExitTimestampMonotonic"])
+    except (OSError, KeyError, ValueError):
+        return None
+    if since_us <= 0:
+        return None
+    age = time.monotonic() - since_us / 1_000_000
+    return age if age >= 0 else None
+
+
 def _systemd_status(app: App, timeout_s: float) -> LifecycleResult:
     unit = app.raw.get("unit") or ""
     result = _run(["systemctl", "--user", "is-active", unit], timeout_s)
