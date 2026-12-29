@@ -10,7 +10,7 @@ body_sha: 7e0ecaff87cca2dce0967e20c89d08a89560dacc7ab43fd5bf7831942e668e68
 
 Each task is one agent run: under 10 files, one check command. Tasks with no `needs` between them run in parallel.
 
-- [ ] **T1** Start grace in recovery, and the Listmonk heartbeat guard
+- [x] **T1** Start grace in recovery, and the Listmonk heartbeat guard
   - covers: FR-HEAL-01, FR-HEAL-02
   - files: `scripts/maint/lib/lifecycle.py`, `scripts/maint/lib/recovery.py`, `manifest/apps.yaml`, `scripts/ops/heartbeat-listmonk.sh`, `tests/unit/test_recovery_slow_start.py`
   - check: `python -m pytest tests/unit/test_recovery_slow_start.py tests/unit/test_recovery.py -q`
