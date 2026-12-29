@@ -249,11 +249,57 @@ def _is_recoverable(app: App) -> bool:
     return False
 
 
+# ---------------------------------------------------------------------------
+# Start grace (QFLX-138)
+# ---------------------------------------------------------------------------
+# A cold start (provider resume, everything boots at once) can take longer than
+# the whole restart loop, and restarting a booting app only starts it over.
+
+_DEFAULT_START_GRACE_S = 600.0
+_START_RECHECK_S = 15.0
+
+
+def _start_grace_s(app: App) -> float:
+    return float(app.raw.get("start_grace_s",
+                             app.defaults.get("start_grace_s", _DEFAULT_START_GRACE_S)))
+
+
+def _still_starting(app: App) -> bool:
+    """True while the unit is up, never auto-restarted and younger than its
+    grace. Unknown age is False: recover, as before."""
+    try:
+        grace = _start_grace_s(app)
+        if grace <= 0:
+            return False
+        age = lifecycle.start_age_s(app)
+    except Exception as exc:
+        sys.stderr.write(f"recovery.py: start-grace check failed for {app.name}, "
+                         f"recovering without a grace: {exc!r}\n")
+        return False
+    return age is not None and age < grace
+
+
+def _probe_after_restart(app: App, restarted_at: float) -> health.HealthResult:
+    """Probe, and keep probing while the app is still starting. The deadline
+    counts from our restart, so an outside restarter that keeps resetting the
+    unit age cannot hold this recovery open."""
+    deadline = restarted_at + _start_grace_s(app)
+    hr = health.probe(app)
+    while not hr.ok:
+        left = deadline - time.monotonic()
+        if left <= 0 or not _still_starting(app):
+            break
+        time.sleep(min(_START_RECHECK_S, left))
+        hr = health.probe(app)
+    return hr
+
+
 def trigger_async(app: App, *, manifest: Optional[Manifest] = None) -> str:
     """Fire-and-forget recovery for `app` if not already running.
 
     Returns one of:
-      - "started"             — recovery thread spawned
+      - "started"             — recovery thread spawned (it does nothing for
+        a unit still inside its start grace, QFLX-138)
       - "already_running"     — recovery for this app is in flight
       - "cap_exceeded"        — global semaphore full; skipped
       - "not_recoverable"     — class can't be auto-recovered (library/cron)
@@ -305,6 +351,10 @@ def trigger_async(app: App, *, manifest: Optional[Manifest] = None) -> str:
 
     def _worker():
         try:
+            # QFLX-138: still booting -> no restart, latch or page. Checked in
+            # the worker because it shells out and this function never blocks.
+            if _still_starting(app):
+                return
             result = run(app.name, manifest=manifest)
             # If the 3-attempt loop exhausted without recovery, stop the
             # pusher from re-firing every 60s. The mark is cleared by the
@@ -412,6 +462,7 @@ def _recovery_loop(app: App) -> dict:
         # wrongly escalated to permanently-failed. restart stop→starts it,
         # rebinding the port. For a genuinely-down app, restart == start.
         # (2026-07-08 qBittorrent WebUI incident.)
+        restarted_at = time.monotonic()
         lr = lifecycle.restart(app)
 
         # UCC retires old app builds by gating start/restart behind a CP
@@ -445,7 +496,7 @@ def _recovery_loop(app: App) -> dict:
         sleep_s = backoff[attempt - 1] if attempt - 1 < len(backoff) else backoff[-1]
         time.sleep(sleep_s)
 
-        hr = health.probe(app)
+        hr = _probe_after_restart(app, restarted_at)
         if hr.ok:
             # Local health OK
             if app.kuma_monitor is None:

@@ -4,6 +4,9 @@ defaults:
   recovery_backoff_s: [10, 30, 60]
   lifecycle_timeout_s: 60
   kuma_recheck_delay_s: 90
+  # QFLX-138: a systemd unit younger than this, up and never auto-restarted, is
+  # still starting: recovery waits instead of restarting it. 0 switches it off.
+  start_grace_s: 600
 
 # Monitors in our shared Kuma instance that belong to other operator-owned
 # projects. They count toward live_count but never toward drift, and the
@@ -394,6 +397,9 @@ apps:
     # now treat qflix-qbittorrent.service as the live runtime. 14-day soak
     # until 2026-10-24.
     class: systemd
+    # QFLX-138: a lost WebUI port with a live process must still be restarted
+    # soon (2026-07-08), so a shorter grace than the default.
+    start_grace_s: 180
     unit: qflix-qbittorrent.service
     ucc_slug: qbittorrent
     ucc_dormant: true
