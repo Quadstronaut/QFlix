@@ -18,7 +18,7 @@ Each task is one agent run: under 10 files, one check command. Tasks with no `ne
   - tier: standard
   - type: code
 
-- [ ] **T2** The program with the fixed list of actions
+- [x] **T2** The program with the fixed list of actions
   - covers: FR-FIX-03
   - files: `scripts/maint/fixer_tools.py`, `tests/unit/test_fixer_tools.py`
   - check: `python -m pytest tests/unit/test_fixer_tools.py tests/unit/test_mcp_dispatch.py -q`
