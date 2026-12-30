@@ -26,6 +26,7 @@ import requests
 from lib import dormant_stop as dormant_mod
 from lib import fleet as fleet_mod
 from lib import health as health_mod
+from lib import kuma as kuma_mod
 from lib import manifest as manifest_mod
 from lib import notify as notify_mod
 from lib import recovery as recovery_mod
@@ -138,7 +139,9 @@ def _push_get(kuma_url: str, token: str, params: dict, *, label: str = "?"):
     started = time.time()
     for attempt in range(_PUSH_RETRIES + 1):
         try:
-            return requests.get(url, params=params, timeout=_PUSH_TIMEOUT_S)
+            resp = requests.get(url, params=params, timeout=_PUSH_TIMEOUT_S)
+            _note_push_answer(token, resp)
+            return resp
         except requests.Timeout as exc:
             if attempt < _PUSH_RETRIES:
                 log.warning("push timeout (attempt %d/%d), retrying: %s",
@@ -166,7 +169,9 @@ def _flush_deferred(kuma_url: str) -> bool:
         return True
     token, (label, params) = next(iter(_breaker.deferred.items()))
     try:
-        requests.get(f"{kuma_url}/api/push/{token}", params=params, timeout=_PUSH_TIMEOUT_S)
+        resp = requests.get(f"{kuma_url}/api/push/{token}", params=params,
+                            timeout=_PUSH_TIMEOUT_S)
+        _note_push_answer(token, resp)
     except Exception as exc:
         log.info("kuma still stalled (probe via %s: %s)", label, exc)
         return False
@@ -203,6 +208,12 @@ _KUMA_HEAL_AFTER_S = float(os.environ.get("MANITOBA_KUMA_HEAL_AFTER", "180"))
 _KUMA_HEAL_COOLDOWN_S = float(os.environ.get("MANITOBA_KUMA_HEAL_COOLDOWN", "300"))
 _KUMA_HEAL_TIMEOUT_S = float(os.environ.get("MANITOBA_KUMA_HEAL_TIMEOUT", "180"))
 
+# QFLX-138: Kuma answers, but a stuck statistics row rejects every push of one
+# monitor. Same restart, longer cooldown. Any other rejection (unknown token)
+# is not Kuma's fault and never restarts it.
+_KUMA_WEDGE_COOLDOWN_S = float(os.environ.get("MANITOBA_KUMA_WEDGE_COOLDOWN", "1800"))
+_WEDGE_ERROR = "constraint failed: stat_"
+
 
 class _KumaHeal:
     """Per-process state; tests reset it with reset_kuma_heal()."""
@@ -212,6 +223,8 @@ class _KumaHeal:
         self.last_attempt: Optional[float] = None   # monotonic clock
         self.thread: Optional[threading.Thread] = None
         self.attempts = 0
+        self.wedged_since: Optional[float] = None   # monotonic clock
+        self.wedged_tokens: set[str] = set()        # latest push hit _WEDGE_ERROR
 
 
 _kuma_heal = _KumaHeal()
@@ -222,16 +235,28 @@ def reset_kuma_heal() -> None:
     _kuma_heal = _KumaHeal()
 
 
-def _kuma_reachability(results: Optional[dict]) -> Optional[bool]:
-    """True = Kuma answered a push this cycle, False = it did not, None = this
-    cycle says nothing either way (no pushes attempted, or the cycle crashed)."""
+def _note_push_answer(token: str, resp) -> None:
+    """Remember whether this token's latest push hit a stuck statistics row.
+    The body is only searched, never logged."""
+    text = getattr(resp, "text", None)
+    if resp.status_code != 200 and isinstance(text, str) and _WEDGE_ERROR in text:
+        _kuma_heal.wedged_tokens.add(token)
+    else:
+        _kuma_heal.wedged_tokens.discard(token)
+
+
+def _kuma_reachability(results: Optional[dict]):
+    """True = Kuma answered a push this cycle, False = it did not, "wedged" =
+    it answers but a statistics row is stuck, None = this cycle says nothing
+    either way (no pushes attempted, or the cycle crashed)."""
     if _breaker.is_open:
         return False
     if not results:
         return None
     values = [str(v) for v in results.values()]
     if any(v == "ok" or v.startswith("http_") for v in values):
-        return True
+        marked = kuma_mod.stats_wedge_pending()    # first: drops a stale marker
+        return "wedged" if marked or _kuma_heal.wedged_tokens else True
     if any(v == "deferred" or v.startswith("error:") for v in values):
         return False
     return None
@@ -261,7 +286,7 @@ def _run_kuma_restart(argv: list) -> None:
         log.warning("kuma self-heal: %s failed: %s", " ".join(argv), exc)
 
 
-def _kuma_heal_tick(reachable: Optional[bool], *, now: Optional[float] = None) -> bool:
+def _kuma_heal_tick(reachable, *, now: Optional[float] = None) -> bool:
     """Feed one reachability reading; start a restart when Kuma has been down
     long enough. Returns True when a restart was started by this call."""
     now = time.monotonic() if now is None else now
@@ -270,18 +295,28 @@ def _kuma_heal_tick(reachable: Optional[bool], *, now: Optional[float] = None) -
             log.warning("kuma self-heal: Kuma answering again after %d restart(s)",
                         _kuma_heal.attempts)
         _kuma_heal.down_since = None
+        _kuma_heal.wedged_since = None
         _kuma_heal.attempts = 0
         return False
     if reachable is None:
         return False
-    if _kuma_heal.down_since is None:
-        _kuma_heal.down_since = now
-    if _KUMA_HEAL_AFTER_S <= 0 or now - _kuma_heal.down_since < _KUMA_HEAL_AFTER_S:
+    wedged = reachable == "wedged"
+    if wedged:
+        _kuma_heal.down_since = None
+        if _kuma_heal.wedged_since is None:
+            _kuma_heal.wedged_since = now
+        since, cooldown = _kuma_heal.wedged_since, _KUMA_WEDGE_COOLDOWN_S
+    else:
+        _kuma_heal.wedged_since = None
+        if _kuma_heal.down_since is None:
+            _kuma_heal.down_since = now
+        since, cooldown = _kuma_heal.down_since, _KUMA_HEAL_COOLDOWN_S
+    if _KUMA_HEAL_AFTER_S <= 0 or now - since < _KUMA_HEAL_AFTER_S:
         return False
     if _kuma_heal.thread is not None and _kuma_heal.thread.is_alive():
         return False
     if (_kuma_heal.last_attempt is not None
-            and now - _kuma_heal.last_attempt < _KUMA_HEAL_COOLDOWN_S):
+            and now - _kuma_heal.last_attempt < cooldown):
         return False
     argv = _kuma_restart_argv()
     if not argv or shutil.which(argv[0]) is None:
@@ -290,8 +325,13 @@ def _kuma_heal_tick(reachable: Optional[bool], *, now: Optional[float] = None) -
         return False
     _kuma_heal.last_attempt = now
     _kuma_heal.attempts += 1
-    log.warning("kuma self-heal: Kuma unreachable for %ds; running %s (attempt %d)",
-                round(now - _kuma_heal.down_since), " ".join(argv), _kuma_heal.attempts)
+    log.warning("kuma self-heal: Kuma %s for %ds; running %s (attempt %d)",
+                "statistics row stuck" if wedged else "unreachable",
+                round(now - since), " ".join(argv), _kuma_heal.attempts)
+    # The restart clears the row: forget the evidence, later pushes re-add it.
+    _kuma_heal.wedged_tokens.clear()
+    _kuma_heal.wedged_since = None
+    kuma_mod.clear_stats_wedge()
     _kuma_heal.thread = threading.Thread(target=_run_kuma_restart, args=(argv,),
                                          name="kuma-self-heal", daemon=True)
     _kuma_heal.thread.start()
