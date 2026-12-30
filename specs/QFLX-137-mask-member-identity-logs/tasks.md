@@ -42,7 +42,7 @@ Each task is one agent run: under 10 files, one check command. Tasks with no `ne
   - tier: standard
   - type: docs
 
-- [ ] **T5** A name can not pass as the log level; test setup knows the filter
+- [x] **T5** A name can not pass as the log level; test setup knows the filter
   - covers: FR-LOG-03
   - files: `scripts/mcp/logs.py`, `tests/unit/test_mcp_logs.py`, `tests/unit/test_rea_collect_freshness.py`, `tests/unit/test_log_privacy.py`
   - check: `python -m pytest tests/unit/test_mcp_logs.py tests/unit/test_rea_collect_freshness.py tests/unit/test_log_privacy.py tests/unit/test_no_pii_in_repo.py -q`
