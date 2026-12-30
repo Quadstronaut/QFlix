@@ -126,3 +126,92 @@ def test_policy_gives_the_command_and_respects_the_window(monkeypatch):
         raise RuntimeError("no profile")
     monkeypatch.setattr(hostpolicy, "load", broken)
     assert pusher._kuma_restart_argv() is None
+
+
+# QFLX-138: Kuma answers, but a stuck statistics row rejects one monitor's pushes.
+
+WEDGE = '{"ok":false,"msg":"SQLITE_CONSTRAINT: UNIQUE constraint failed: stat_daily.monitor_id"}'
+UNKNOWN = '{"ok":false,"msg":"Monitor not found or not active."}'
+
+
+def _answer(monkeypatch, code, text):
+    resp = type("R", (), {"status_code": code, "text": text})()
+    monkeypatch.setattr(pusher.requests, "get", lambda *a, **k: resp)
+    pusher._push_get("http://x", "tok", {}, label="a")
+
+
+def _cycle(now):
+    started = pusher._kuma_heal_tick(
+        pusher._kuma_reachability({"a": "http_404", "b": "ok"}), now=now)
+    _join()
+    return started
+
+
+@pytest.mark.parametrize("table", ["stat_daily", "stat_hourly", "stat_minutely"])
+def test_stuck_row_restarts_once_per_1800s(_clean, monkeypatch, table):
+    body = WEDGE.replace("stat_daily", table)
+    _answer(monkeypatch, 404, body)
+    assert _cycle(1000.0) is False
+    assert _cycle(1179.0) is False
+    assert _cycle(1180.0) is True
+    for now in (1240.0, 1500.0, 2979.0):
+        _answer(monkeypatch, 404, body)
+        assert _cycle(now) is False
+    assert _cycle(2980.0) is True
+    assert _clean == [1, 1]
+
+
+def test_any_other_rejection_never_restarts(_clean, monkeypatch):
+    _answer(monkeypatch, 404, UNKNOWN)
+    assert pusher._kuma_reachability({"a": "http_404"}) is True
+    _cycle(1000.0)
+    assert _cycle(9000.0) is False
+    assert _clean == []
+
+
+def test_later_good_push_of_the_token_ends_the_wedge(_clean, monkeypatch):
+    _answer(monkeypatch, 404, WEDGE)
+    _cycle(1000.0)
+    _answer(monkeypatch, 200, '{"ok":true}')
+    _cycle(1100.0)
+    assert _cycle(9000.0) is False
+    assert _clean == []
+
+
+def test_unreachable_kuma_keeps_the_300s_cooldown_while_a_row_is_stuck(_clean, monkeypatch):
+    _answer(monkeypatch, 404, WEDGE)
+    down = {"a": "error: refused"}
+    pusher._kuma_heal_tick(pusher._kuma_reachability(down), now=1000.0)
+    assert pusher._kuma_heal_tick(pusher._kuma_reachability(down), now=1180.0) is True
+    _join()
+    assert pusher._kuma_heal_tick(pusher._kuma_reachability(down), now=1480.0) is True
+
+
+def test_canary_marker_restarts_and_is_deleted(_clean):
+    from lib import kuma
+    kuma.mark_stats_wedge()
+    assert _cycle(1000.0) is False
+    assert _cycle(1180.0) is True
+    assert not kuma.stats_wedge_path().exists()
+    assert _clean == [1]
+
+
+def test_marker_from_an_earlier_utc_day_is_deleted_without_restart(_clean):
+    import os
+    import time
+    from lib import kuma
+    kuma.mark_stats_wedge()
+    old = time.time() - 86400
+    os.utime(kuma.stats_wedge_path(), (old, old))
+    assert _cycle(1000.0) is False
+    assert not kuma.stats_wedge_path().exists()
+    assert _cycle(9000.0) is False
+    assert _clean == []
+
+
+def test_stuck_row_never_restarts_inside_the_window(_clean, monkeypatch):
+    monkeypatch.setattr(pusher, "_kuma_restart_argv", lambda: None)
+    _answer(monkeypatch, 404, WEDGE)
+    _cycle(1000.0)
+    assert _cycle(1180.0) is False
+    assert _clean == []
