@@ -124,6 +124,43 @@ class UpgradeConfig:
         return None
 
 
+@dataclass
+class FixerConfig:
+    """QFLX-139: limits of the page fixer (the manifest `fixer:` block)."""
+    model: str
+    job_usd: float
+    day_usd: float
+    month_usd: float
+    job_minutes: int
+    settle_minutes: int
+    jobs_per_monitor_day: int
+    read_only_monitors: list[str]
+
+
+def parse_fixer(raw) -> Optional["FixerConfig"]:
+    """None when the block is absent; ManifestError when it is malformed."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ManifestError("'fixer' must be a mapping")
+    model = raw.get("model")
+    if not isinstance(model, str) or not model.strip():
+        raise ManifestError("fixer.model must be a non-empty string")
+    numbers = {}
+    for key in ("job_usd", "day_usd", "month_usd", "job_minutes",
+                "settle_minutes", "jobs_per_monitor_day"):
+        value = raw.get(key)
+        kinds = (int, float) if key.endswith("_usd") else int
+        if (isinstance(value, bool) or not isinstance(value, kinds)
+                or not 0 < value < float("inf")):
+            raise ManifestError(f"fixer.{key} must be a positive number, got {value!r}")
+        numbers[key] = value
+    read_only = raw.get("read_only_monitors")
+    if not isinstance(read_only, list) or not all(isinstance(m, str) for m in read_only):
+        raise ManifestError("fixer.read_only_monitors must be a list of monitor names")
+    return FixerConfig(model=model, read_only_monitors=list(read_only), **numbers)
+
+
 # ---------------------------------------------------------------------------
 # App record
 # ---------------------------------------------------------------------------
@@ -153,11 +190,16 @@ class Manifest:
         canaries: dict[str, Canary] | None = None,
         external_monitors: list[str] | None = None,
         paging: dict[str, str] | None = None,
+        fixer: FixerConfig | None = None,
     ) -> None:
         self._apps = apps
         self._canaries: dict[str, Canary] = canaries or {}
         self._external_monitors: set[str] = set(external_monitors or [])
         self._paging: dict[str, str] = dict(paging or {})
+        self._fixer = fixer
+
+    def fixer(self) -> Optional[FixerConfig]:
+        return self._fixer
 
     def paging_monitors(self) -> dict[str, str]:
         """QFLX-123: {Kuma monitor name: reason} for the MEMBER-FACING set -
@@ -481,4 +523,4 @@ def load(path: str | Path) -> Manifest:
         raise ManifestError(str(exc))
 
     return Manifest(apps, canaries, external_monitors=external_monitors,
-                    paging=paging)
+                    paging=paging, fixer=parse_fixer(data.get("fixer")))

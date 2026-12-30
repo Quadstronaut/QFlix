@@ -23,6 +23,10 @@ Everything else is written to notify.log with outcome `weekly` and appended to
 ~/.opt/maint/weekly-events.jsonl for the Monday summary; nothing is posted.
 Untagged calls are quiet by default - membership is opt-in, so a new janitor
 can never start paging by accident.
+
+QFLX-139: a page of `warning` or higher is also queued for the page fixer
+(lib.fix_jobs) and gets a line saying whether Claude was called. The fixer's
+own posts pass `fixer=False`.
 """
 from __future__ import annotations
 
@@ -99,6 +103,9 @@ def _operator_id() -> Optional[str]:
 # window is ~25s; one bounded wait cannot cost a heartbeat, a long one could.
 _RATE_LIMIT_MAX_WAIT_S = 5.0
 
+# Discord embed description cap used for every page.
+_DESCRIPTION_MAX = 4000
+
 
 def _retry_after_s(resp) -> Optional[float]:
     """Seconds to wait before ONE retry of a 429, or None (no retry).
@@ -135,7 +142,7 @@ def _post_discord(webhook_url: str, message: str, level: str) -> tuple[bool, str
         "username": "manitoba-maint",
         "embeds": [{
             "title": f"[{level.upper()}]" if level != "info" else "Notification",
-            "description": message[:4000],
+            "description": message[:_DESCRIPTION_MAX],
             "color": color,
         }],
     }
@@ -322,7 +329,7 @@ _LEVEL_ALIASES = {"warn": "warning", "err": "error", "crit": "critical"}
 
 
 def notify(message: str, level: str = "info", *, source: Optional[str] = None,
-           summary: Optional[str] = None) -> bool:
+           summary: Optional[str] = None, fixer: bool = True) -> bool:
     """Send a notification to the operator's Discord — IF it is member-facing.
 
     `source`: the Kuma monitor name this notification belongs to. It pages
@@ -335,6 +342,9 @@ def notify(message: str, level: str = "info", *, source: Optional[str] = None,
     `summary`: the short, member-data-free line written to weekly-events.jsonl
     instead of the scrubbed first line of `message`. Pass it whenever the
     message may name a member.
+
+    `fixer`: False for the page fixer's own posts, so they open no job and get
+    no Claude line.
 
     Returns False (and logs to notify-fail.log) if a PAGE could not be sent —
     never raises. Every attempt is recorded to notify.log for an audit trail."""
@@ -356,13 +366,24 @@ def notify(message: str, level: str = "info", *, source: Optional[str] = None,
         log.info("alert held for weekly summary (not member-facing): [%s] %s",
                  level, message)
         return True
+    text = message
+    if fixer:
+        try:
+            from lib import fix_jobs as _fix_jobs  # noqa: PLC0415
+            line = _fix_jobs.page_line(
+                source, level, summary if summary is not None else message)
+            if line:
+                # Clip the message, not the line, to Discord's description cap.
+                text = f"{message[:_DESCRIPTION_MAX - len(line) - 1]}\n{line}"
+        except Exception as exc:  # noqa: BLE001 - the page matters more
+            sys.stderr.write("notify.py: fixer queue failed: " + repr(exc) + "\n")
     webhook_url = _try_read_webhook_url()
     if not webhook_url:
         _append_fail_log(level, message, "no webhook: secrets/discord-webhook.url missing")
         _append_audit_log(level, message, "failed: no webhook configured")
         log.warning("alert NOT sent (no webhook configured): [%s] %s", level, message)
         return False
-    ok, err = _post_discord(webhook_url, message, level)
+    ok, err = _post_discord(webhook_url, text, level)
     if ok:
         _append_audit_log(level, message, "sent")
         log.info("alert sent: [%s] %s", level, message)
