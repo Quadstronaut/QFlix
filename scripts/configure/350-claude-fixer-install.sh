@@ -57,7 +57,7 @@ SHA256="$(pin CLAUDE_CODE_SHA256)"
 
 log_info "Phase 350: Claude Code $VERSION for the page fixer"
 
-sshm "VERSION=$VERSION SHA256=$SHA256 bash -s" <<'REMOTE' || die "Claude Code $VERSION was not installed"
+sshm "VERSION=$VERSION SHA256=$SHA256 bash -s" <<'REMOTE' || die "Claude Code $VERSION is not installed or does not start"
 set -euo pipefail
 dir="$HOME/.apps/claude-code"
 bin="$dir/claude"
@@ -102,6 +102,6 @@ echo "API key file present, mode 600"
 KEYCHECK
 
 if sshm 'test -e ~/.opt/maint/page-fixer/off'; then
-  log_warn "the off switch is SET: after --test-page remove ~/.opt/maint/page-fixer/off on the box"
+  log_warn "the off switch is SET: remove ~/.opt/maint/page-fixer/off on the box, then run --test-page"
 fi
 log_info "Phase 350 complete"
