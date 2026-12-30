@@ -46,7 +46,9 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -143,8 +145,12 @@ def run_collector(home: Path, bash_text: str | None = None) -> dict[str, str]:
     is - irrelevant to the freshness question and deliberately not asserted on.
     """
     script = bash_text if bash_text is not None else extract_heredoc()
+    # The masking filter is Python. On Windows a bare python3 is a store stub,
+    # and Python takes the home folder from USERPROFILE, not from HOME.
+    script = 'python3() { "%s" "$@"; }\n%s' % (Path(sys.executable).as_posix(), script)
     env = dict(os.environ)
     env["HOME"] = _posix(home)
+    env["USERPROFILE"] = str(home)
     proc = subprocess.run(
         [BASH, "-s"],
         input=script.encode("utf-8"),
@@ -206,7 +212,30 @@ def home(tmp_path: Path) -> Path:
     h = tmp_path / "home"
     (h / ".apps" / "tdarr" / "logs").mkdir(parents=True)
     (h / ".apps" / "kometa" / "logs").mkdir(parents=True)
+    _install_member_filter(h)
     return h
+
+
+def _install_member_filter(home: Path) -> None:
+    """The collector masks every section with log_privacy.py and withholds it
+    when the member list cannot be read (QFLX-137), so the fake box needs both.
+    The one member is invented."""
+    (home / "scripts" / "mcp").mkdir(parents=True)
+    shutil.copy(REPO_ROOT / "scripts" / "mcp" / "log_privacy.py", home / "scripts" / "mcp")
+    for rel, table, columns, row in (
+        ("tautulli/tautulli.db", "users",
+         "is_admin, username, friendly_name, email", (0, "Zebediah", None, None)),
+        ("seerr/db/db.sqlite3", '"user"',
+         "id, email, username, plexUsername, jellyfinUsername",
+         (2, None, "Zebediah", None, None)),
+    ):
+        db = home / ".apps" / rel
+        db.parent.mkdir(parents=True)
+        con = sqlite3.connect(str(db))
+        con.execute("CREATE TABLE %s (%s)" % (table, columns))
+        con.execute("INSERT INTO %s VALUES (%s)" % (table, ",".join("?" * len(row))), row)
+        con.commit()
+        con.close()
 
 
 def node_err(home: Path) -> Path:
