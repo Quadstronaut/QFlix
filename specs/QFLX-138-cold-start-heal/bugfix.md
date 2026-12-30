@@ -3,7 +3,7 @@ spec: QFLX-138-cold-start-heal
 phase: bugfix
 status: approved
 baseline: REQUIREMENTS.md@7616cff2
-approved: 2026-12-29
+approved: 2026-12-30
 body_sha: a42b100fbe45d9505e4834b3072c87627fb3aac5f951f4c1012a2ba88a905149
 ---
 # Cold start: self-heal must not slow it down: bugfix
