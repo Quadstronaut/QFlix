@@ -34,7 +34,7 @@ Each task is one agent run: under 10 files, one check command. Tasks with no `ne
   - tier: hard
   - type: code
 
-- [x] **T4** Timer, monitor, installer and the line on Kuma's channel
+- [ ] **T4** Timer, monitor, installer and the line on Kuma's channel
   - covers: FR-FIX-04, FR-FIX-05, FR-PAGE-01
   - files: `scripts/maint/systemd/manitoba-maint-page-fixer.*`, `scripts/configure/350-claude-fixer-install.sh`, `scripts/configure/240-maintenance-install.sh`, `scripts/maint/lib/kuma.py`, `scripts/maint/bootstrap-kuma-monitors.py`, `manifest/jobs.yaml`, `versions.env`, `tests/unit/test_fixer_wiring.py`, `tests/unit/test_kuma.py`
   - check: `python -m pytest tests/unit -q -k "wiring or bootstrap or kuma or audit or installer"`
