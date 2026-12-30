@@ -511,3 +511,31 @@ def test_canary_timeout_env_override(monkeypatch):
     for bad in ("nope", "-1", "0"):
         monkeypatch.setenv("MANITOBA_CANARY_TIMEOUT_S", bad)
         assert cli._canary_timeout_s() == cli._CANARY_TIMEOUT_DEFAULT_S
+
+
+# ---------------------------------------------------------------------------
+# QFLX-138: a canary rejected by a stuck daily statistics row signals the pusher
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("code,body,marked", [
+    (404, "SQLITE_CONSTRAINT: UNIQUE constraint failed: stat_daily.monitor_id", True),
+    (404, "Monitor not found or not active.", False),
+    (200, '{"ok":true}', False),
+])
+def test_canary_push_signals_stuck_daily_row(tmp_path, monkeypatch, code, body, marked):
+    from lib import cli, kuma
+
+    tokens_file = tmp_path / "tokens.json"
+    tokens_file.write_text('{"canary-movie": "tok-canary-movie"}')
+    monkeypatch.setenv("MANITOBA_KUMA_TOKENS", str(tokens_file))
+    monkeypatch.setenv("MANITOBA_STATE_DIR", str(tmp_path))
+    fake_result = MagicMock(returncode=0, stdout="PASS\n", stderr="")
+    resp = MagicMock(status_code=code, text=body)
+
+    with patch("lib.cli._run_canary_script", return_value=fake_result), \
+         patch("lib.cli.requests.get", return_value=resp):
+        rc = cli.main(["canary", "push", "movie"], manifest_path=None,
+                      _manifest=_make_manifest_with_canary())
+
+    assert rc == 0
+    assert kuma.stats_wedge_path().exists() is marked

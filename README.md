@@ -190,7 +190,7 @@ flowchart LR
   C6[Canary vlogs-stall · every 15min]:::probe -->|push| K
   C7[+ 38 more canaries, including<br/>sab-stall · newsletter-digest · kometa-libraries · stale-log-watchdog · kometa-deploy-drift<br/>prowlarr-indexer-health · hardlink-integrity · tautulli-plex-link · quota<br/>thread-ceiling · tdarr-scanner · tdarr-healthcheck · ucc-gate-stuck · dash-asset-integrity]:::probe -->|push| K
   push1 --> K
-  K -->|status page| public[/HTTPS /status/manitoba/]
+  K -->|status page| public[/HTTPS /status/public/]
 ```
 
 Each canary asserts a whole pipeline, not just liveness. Mobile-UX renders the public qflix-dash board and checks HTML size + the `/` → board redirect. Levels `error` and `critical` add the operator user-id from `secrets/discord-operator.id` as a `<@id>` mention in the Discord payload so the operator gets a push notification, not just an embed.
@@ -462,7 +462,7 @@ QFlix runs unattended most of the week. The things worth knowing if you're readi
 | qflix-dash (public board) | `https://<fqdn>/` | none |
 | Tautulli (read-only stats) | `https://<fqdn>/tautulli/` | none |
 | Listmonk archive | `https://<fqdn>/<slug>/` | none |
-| Kuma status page | `https://<fqdn>/status/manitoba` | none |
+| Kuma status page | `https://uptimekuma-<fqdn>/status/public` | none |
 
 Every *arr admin UI, Kuma admin, Listmonk admin, and qBittorrent live behind a workstation SSH tunnel and never touch the public surface. → [FAQ §7 for the tunnel setup](https://quadstronaut.seedbox.example.com/faq/#sec-tunnel)
 

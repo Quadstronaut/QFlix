@@ -50,6 +50,51 @@ from lib.secrets import read_secret as _secret_read  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
+# QFLX-138: stuck daily statistics row
+# ---------------------------------------------------------------------------
+# Kuma rejects every push of one monitor until UTC midnight. A canary push
+# that sees this leaves a marker; only the pusher restarts Kuma.
+
+_STATS_WEDGE_NAME = "kuma-stats-wedge"
+
+
+def stats_wedge_path() -> Path:
+    base = os.environ.get("MANITOBA_STATE_DIR")
+    root = Path(base) if base else Path.home() / ".opt" / "maint"
+    return root / _STATS_WEDGE_NAME
+
+
+def mark_stats_wedge() -> None:
+    """Signal the pusher. Never raises: a canary result matters more."""
+    try:
+        path = stats_wedge_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(datetime.now(timezone.utc).isoformat() + "\n", encoding="utf-8")
+    except OSError as exc:
+        logging.getLogger(__name__).warning("kuma stats marker write failed: %s", exc)
+
+
+def clear_stats_wedge() -> None:
+    try:
+        stats_wedge_path().unlink(missing_ok=True)
+    except OSError as exc:
+        logging.getLogger(__name__).warning("kuma stats marker delete failed: %s", exc)
+
+
+def stats_wedge_pending() -> bool:
+    """True when today's (UTC) marker exists. An older one is deleted: the
+    daily row it reported rolled over at midnight."""
+    try:
+        written = stats_wedge_path().stat().st_mtime
+    except OSError:
+        return False
+    if datetime.fromtimestamp(written, timezone.utc).date() < datetime.now(timezone.utc).date():
+        clear_stats_wedge()
+        return False
+    return True
+
+
+# ---------------------------------------------------------------------------
 # Host resolution
 # ---------------------------------------------------------------------------
 

@@ -33,23 +33,31 @@ The numbered requirements, and nothing else. A job that needs requirements or ta
   - IF a push to Kuma times out after its retry THEN THE SYSTEM SHALL open a breaker, queue the latest push per monitor, re-probe Kuma every 5 s and flush the queue when Kuma answers.
   - IF one cycle raises THEN THE SYSTEM SHALL log it, skip that cycle's self-heartbeat and keep running with its state intact.
   - WHEN Kuma has been unreachable for 180 s THE SYSTEM SHALL restart Kuma at most once per 300 s, never inside the maintenance window.
+  - WHEN Kuma has rejected pushes with a statistics-row constraint error for 180 s THE SYSTEM SHALL restart Kuma at most once per 1800 s, never inside the maintenance window.
+  - IF Kuma answers a push with any other error (for example an unknown token) THEN THE SYSTEM SHALL NOT restart Kuma.
 
 ### FR-HEAL-01 Strike-gated auto-recovery
 
-- Satisfied by: `scripts/maint/lib/pusher.py` (strikes), `scripts/maint/lib/recovery.py` (`trigger_async`, `run`)
+- Satisfied by: `scripts/maint/lib/pusher.py` (strikes), `scripts/maint/lib/recovery.py` (`trigger_async`, `run`), `scripts/maint/lib/lifecycle.py` (`start_age_s`), `scripts/ops/heartbeat-listmonk.sh`
 - Story: As the operator, I want a failing app restarted without me, so that members rarely see an outage.
 - Acceptance:
   - WHEN an app fails 3 consecutive probes THE SYSTEM SHALL start recovery: restart, back off per the manifest, re-probe, then confirm through Kuma after the recheck delay.
   - WHILE an app is push-suppressed, in a pause window or inside the maintenance window THE SYSTEM SHALL push it UP with a labelled note and SHALL NOT probe or recover it.
   - THE SYSTEM SHALL run at most 5 recoveries at once and at most one per app.
   - WHEN recovery is exhausted THE SYSTEM SHALL latch the app as failed and re-arm one more recovery after 900 s; a passing probe SHALL clear the latch at once.
+  - WHILE an app's systemd unit is active or activating, has no automatic restart since its last start, and is younger than `start_grace_s` (default 600 s, per-app override in the manifest) THE SYSTEM SHALL treat a failed probe as still starting and SHALL NOT restart, latch or page the app. Its Kuma monitor SHALL still be pushed DOWN.
+  - WHEN `start_grace_s` has passed and the probe still fails THE SYSTEM SHALL run recovery, even if the process is alive.
+  - WHEN recovery waits after its own restart THE SYSTEM SHALL stop that wait at most `start_grace_s` after the restart, whatever the unit age is.
+  - IF the unit is failed, inactive or was restarted by systemd since its last start, or its age cannot be read, THEN THE SYSTEM SHALL recover the app without a grace.
+  - WHEN the operator runs `manitoba-maint recover <app>` THE SYSTEM SHALL do the first restart at once.
+  - WHILE Listmonk is activating THE SYSTEM SHALL NOT restart it from the cron heartbeat.
 
 ### FR-HEAL-02 Escalation and rollback
 
 - Satisfied by: `scripts/maint/lib/recovery.py` (auto-downgrade, crash-loop, older-build, wedged, page_once)
 - Story: As the operator, I want to be paged once per outage with the right remedy, so that I am not woken repeatedly for the same failure.
 - Acceptance:
-  - WHEN recovery is exhausted and the app recorded a `previous_version` THE SYSTEM SHALL try one automatic downgrade before paging.
+  - WHEN recovery is exhausted, each restart having had its full start grace or a crash, and the app recorded a `previous_version` THE SYSTEM SHALL try one automatic downgrade before paging.
   - WHEN an app restarts healthy but keeps dying (unit auto-restarts, or a failed re-probe) THE SYSTEM SHALL report it as crash-looping, not as a Kuma problem.
   - IF the provider CLI reports an "older build" or a wedged container THEN THE SYSTEM SHALL stop retrying at once and page with the specific remedy.
   - THE SYSTEM SHALL send each escalation page at most once per 24 h per app, recorded in a ledger that survives restarts and fails open; a healthy probe SHALL clear the ledger entry.
@@ -103,6 +111,8 @@ The numbered requirements, and nothing else. A job that needs requirements or ta
   - THE SYSTEM SHALL keep one push monitor per manifest app, per canary, and per standalone self-pusher, plus the pusher self-heartbeat and the fleet aggregate (86 active monitors on 2026-12-21).
   - THE SYSTEM SHALL size each push monitor's heartbeat window from its schedule (90 s for apps up to 691200 s for the weekly digest) with 2 retries 60 s apart.
   - WHEN `manifest/jobs.yaml` declares a timer without a Kuma monitor or an adjudicated `no_monitor_reason` THE SYSTEM SHALL report an enforced audit finding (C-01).
+  - WHEN a canary push is rejected with a daily statistics-row constraint error THE SYSTEM SHALL signal the pusher, and only the pusher SHALL restart Kuma.
+  - IF that signal is from before the current UTC day THEN THE SYSTEM SHALL delete it and SHALL NOT restart Kuma.
 
 ### FR-MON-03 Tdarr transcode stall canary
 
@@ -301,12 +311,15 @@ The numbered requirements, and nothing else. A job that needs requirements or ta
 
 ### FR-DEP-01 Release path
 
-- Satisfied by: GitHub branch protection (per `CLAUDE.md`), `scripts/configure/240-maintenance-install.sh` (install smoke)
+- Satisfied by: GitHub branch protection (per `CLAUDE.md`), `scripts/configure/240-maintenance-install.sh` (install smoke), `scripts/data/qflix-faq.html`, `scripts/canaries/deploy-drift.sh`, `scripts/smoke-test-plex.sh`
 - Story: As the operator, I want only tested code on the box, so that master is always safe to deploy.
 - Acceptance:
   - THE SYSTEM SHALL accept changes to master only through a pull request with green `pytest`, `audit` and `pwsh` checks.
   - WHEN `240-maintenance-install.sh` deploys THE SYSTEM SHALL ship the maintenance system and fail unless its install smoke passes, including a scheduled timer and a push token for every canary.
   - THE SYSTEM SHALL not run deploys during the maintenance window.
+  - THE SYSTEM SHALL give members a FAQ whose status link opens the live status page.
+  - WHEN the deployed FAQ differs from the FAQ on master THE SYSTEM SHALL report it as deploy drift.
+  - THE SYSTEM SHALL NOT stop a member stream from a smoke test.
 
 ### FR-APP-04 App lifecycle commands (added)
 
