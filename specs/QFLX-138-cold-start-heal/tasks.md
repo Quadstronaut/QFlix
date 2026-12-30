@@ -3,8 +3,8 @@ spec: QFLX-138-cold-start-heal
 phase: tasks
 status: approved
 variant: quick
-approved: 2026-12-29
-body_sha: 7e0ecaff87cca2dce0967e20c89d08a89560dacc7ab43fd5bf7831942e668e68
+approved: 2026-12-30
+body_sha: 9ade8d1d36c7cd378b350dfa4d69d5b879672149e5bdd1a2c0444a1e07f19e6e
 ---
 # Cold start: self-heal must not slow it down: tasks
 
@@ -38,9 +38,17 @@ Each task is one agent run: under 10 files, one check command. Tasks with no `ne
   - covers: FR-HEAL-01, FR-HEAL-02, FR-APP-03, FR-MON-02, FR-DEP-01
   - files: `REQUIREMENTS.md`
   - check: `bash tests/run.sh -q`
-  - needs: T1, T2, T3
+  - needs: T1, T2, T3, T5
   - tier: standard
   - type: docs
+
+- [ ] **T5** Random failures found in the full proof: no `printf | grep -q` under pipefail, no overlapping patches in threads
+  - covers: FR-HEAL-01
+  - files: `scripts/lib/cron.sh`, `scripts/canaries/cron-liveness.sh`, `scripts/canaries/deploy-drift.sh`, `scripts/configure/91-nginx-root-to-dash.sh`, `scripts/configure/92-sabnzbd-vhost.sh`, `scripts/configure/308-native-sabnzbd-install.sh`, `scripts/configure/309-native-tautulli-install.sh`, `scripts/configure/312-native-postgres-install.sh`, `tests/unit/test_recovery.py`
+  - check: `python -m pytest tests/unit/test_recovery.py tests/unit/test_sabnzbd_vhost.py tests/unit/test_native_tautulli_install.py -q`
+  - needs: T1
+  - tier: standard
+  - type: code
 
 ## Operator steps (not run by agents)
 

@@ -560,7 +560,7 @@ ldd_ok() {
   out="$("$LDD" "$f" 2>&1)"; rc=$?
   case "$out" in *"not a dynamic executable"*|*"statically linked"*) return 0 ;; esac
   [ "$rc" = 0 ] || die "ldd failed on $f: $(echo "$out" | head -2 | tr '\n' ' ') (fail closed)"
-  if echo "$out" | grep -q "not found"; then
+  if grep -q "not found" <<<"$out"; then
     die "$f has missing libraries: $(echo "$out" | grep 'not found' | awk '{print $1}' | tr '\n' ' ')"
   fi
 }
@@ -730,7 +730,7 @@ s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])' | tr -d '
   render_fixture > "$PROVE/fx/fx.sh"
   out="$("$SYSTEMD_RUN" --user --pipe --wait --quiet --working-directory="$PROVE/fx" \
           -p "Environment=PATH=$(unit_path)" bash "$PROVE/fx/fx.sh" "$PROVE/rar" 2>&1)"
-  echo "$out" | grep -qx "FIXTURE OK" || { echo "$out" | tail -5 >&2; die "proof: helper fixture failed under systemd-run"; }
+  grep -qx "FIXTURE OK" <<<"$out" || { echo "$out" | tail -5 >&2; die "proof: helper fixture failed under systemd-run"; }
   for b in par2 unrar 7zz; do
     line="$(echo "$out" | grep -m1 "^$b=" | tr -d '\r')"
     # -ef: the very file we installed (bin/current/<b>), not a same-named system one.

@@ -180,7 +180,7 @@ fi
 # nginx -t MUST pass before any reload. It also creates/opens the two new log
 # files, so an unwritable logs/ dir surfaces here instead of at reload time.
 TOUT=$("$NGINX" -t -p "$PREFIX/" -c nginx.conf 2>&1)
-if ! echo "$TOUT" | grep -q "syntax is ok" || echo "$TOUT" | grep -q emerg; then
+if ! grep -q "syntax is ok" <<<"$TOUT" || grep -q emerg <<<"$TOUT"; then
   echo "CONFIG INVALID — not reloading:"; echo "$TOUT" | sed 's/^/  /'
   cp "$BAK" "$DEF"; exit 1
 fi

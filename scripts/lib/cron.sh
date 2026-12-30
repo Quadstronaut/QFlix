@@ -35,11 +35,11 @@ cron_ensure() {
   # `crontab -l` exits 1 on an empty crontab ("no crontab for user"): that is
   # an empty starting state, not an error.
   cur="$("$ct" -l 2>/dev/null)" || cur=""
-  if printf '%s\n' "$cur" | grep -qxF -- "$line"; then
+  if grep -qxF -- "$line" <<<"$cur"; then   # no pipe: grep -q + pipefail can miss a match
     echo "[=] cron ${tag}: present, unchanged"
     return 0
   fi
-  if printf '%s\n' "$cur" | grep -F -- "$line" | grep -qE '^#[A-Za-z0-9_-]*HOLD# '; then
+  if grep -qE '^#[A-Za-z0-9_-]*HOLD# ' <<<"$(grep -F -- "$line" <<<"$cur")"; then
     echo "[=] cron ${tag}: held by a swap, left as-is"
     return 0
   fi

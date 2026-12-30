@@ -94,7 +94,11 @@ PY
 clear_kuma_incident() {
   local kport kpw
   kport="$(tr -d '[:space:]' < "$SECRETS/uptimekuma.port" 2>/dev/null || true)"
-  kpw="$(cat "$SECRETS/htpasswd.password" 2>/dev/null || true)"
+  # Kuma has its own password since 2026-12-10; the shared one is only a fallback (QFLX-126).
+  # BEGIN password-choice
+  kpw="$(tr -d '[:space:]' < "$SECRETS/uptimekuma.password" 2>/dev/null || true)"
+  [ -n "$kpw" ] || kpw="$(tr -d '[:space:]' < "$SECRETS/htpasswd.password" 2>/dev/null || true)"
+  # END password-choice
   [ -n "$kport" ] && [ -n "$kpw" ] || { log "kuma: missing port/password — cannot clear incident"; return 1; }
   KPORT="$kport" KPW="$kpw" KSLUG="$KUMA_SLUG" python3 - <<'PY'
 import os, sys

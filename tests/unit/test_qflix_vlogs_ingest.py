@@ -531,3 +531,124 @@ def test_old_bool_flag_is_ignored_and_cleared(tmp_path, monkeypatch):
     ingest.main()
     assert len(sent) == 1
     assert "unconfirmed" not in ingest._load_cursors(state / "cursors.json")["sonarr"]
+
+
+# ── QFLX-137: member identity masked; five apps held back without the list ────
+# All data is invented.
+
+_IDENTITY = ("Zebediah", "zz@example.org", "8.8.8.8")
+_LINE = "request by Zebediah zz@example.org from 8.8.8.8"
+_HELD = ("seerr", "tautulli", "plex", "listmonk", "nginx")
+
+
+def _write_member_dbs(home):
+    import sqlite3
+    t = home / ".apps" / "tautulli" / "tautulli.db"
+    s = home / ".apps" / "seerr" / "db" / "db.sqlite3"
+    for p in (t, s):
+        p.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(t)
+    con.execute("CREATE TABLE users (username TEXT, friendly_name TEXT, "
+                "email TEXT, is_admin INTEGER)")
+    con.execute("INSERT INTO users VALUES ('Zebediah', 'Zebediah', "
+                "'zz@example.org', 0)")
+    con.commit()
+    con.close()
+    con = sqlite3.connect(s)
+    con.execute('CREATE TABLE "user" (id INTEGER, email TEXT, username TEXT, '
+                'plexUsername TEXT, jellyfinUsername TEXT)')
+    con.execute("""INSERT INTO "user" VALUES (2, 'zz@example.org', NULL, """
+                """'Zebediah', NULL)""")
+    con.commit()
+    con.close()
+
+
+def _privacy_setup(tmp_path, monkeypatch, files, units=None):
+    """main() over `files` (app -> log path) and `units`, real POST body."""
+    import sys
+    ingest = _load_ingest()
+    home = tmp_path / "home"
+    state = tmp_path / "state"
+    units = units or {}
+    lm = ingest.logs_mod
+    monkeypatch.setattr(lm.log_privacy.Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(ingest, "STATE_DIR", state)
+    monkeypatch.setattr(ingest, "_read_port", lambda: 9)
+    monkeypatch.setattr(lm, "_FILE_LOGS", {a: str(p) for a, p in files.items()})
+    monkeypatch.setattr(lm, "_GLOB_LOGS", {}, raising=False)
+    monkeypatch.setattr(lm, "_SYSTEMD_LOGS", units)
+    monkeypatch.setattr(sys, "argv", ["ingest"])
+    ingest._save_cursors(state / "cursors.json", {
+        a: {"inode": os.stat(p).st_ino, "offset": 0, "last_ts": None,
+            "path": str(p)} for a, p in files.items()})
+    bodies: list = []
+
+    def fake_urlopen(req, timeout=None):
+        bodies.append(req.data.decode("utf-8"))
+        return _Resp(b"")
+
+    monkeypatch.setattr(ingest.urllib.request, "urlopen", fake_urlopen)
+    return ingest, home, state, bodies
+
+
+def test_stored_body_holds_no_identity_file_and_journal(tmp_path, monkeypatch):
+    log = tmp_path / "seerr.log"
+    log.write_bytes((_LINE + "\n").encode())
+    ingest, home, _, bodies = _privacy_setup(
+        tmp_path, monkeypatch, {"seerr": log}, {"maint-window": "u.service"})
+    _write_member_dbs(home)
+    monkeypatch.setattr(ingest, "_journal_new_lines", lambda *a, **k: [_LINE])
+    ingest.main()
+    assert len(bodies) == 2
+    sent = "".join(bodies)
+    assert not [x for x in _IDENTITY if x.lower() in sent.lower()]
+    assert sent.count("<member>") == 2 and sent.count("<email>") == 2
+
+
+def test_member_list_missing_holds_back_then_loses_nothing(tmp_path, monkeypatch,
+                                                           capsys):
+    files = {a: tmp_path / f"{a}.log" for a in _HELD + ("sonarr",)}
+    for p in files.values():
+        p.write_bytes((_LINE + "\n").encode())
+    ingest, home, state, bodies = _privacy_setup(tmp_path, monkeypatch, files)
+    before = ingest._load_cursors(state / "cursors.json")
+    ingest.main()
+    out = capsys.readouterr().out
+    for a in _HELD:
+        assert f"{a}: held-back member list unavailable" in out
+    assert "tautulli.db" in out and "failures=5" in out
+    assert "Zebediah" not in out
+    after = ingest._load_cursors(state / "cursors.json")
+    for a in _HELD:
+        assert after[a]["offset"] == before[a]["offset"]
+    assert len(bodies) == 1 and '"app": "sonarr"' in bodies[0]
+    assert "zz@example.org" not in bodies[0] and "8.8.8.8" not in bodies[0]
+    # A backlog larger than --tail builds up while held: none of it is dropped.
+    with open(files["plex"], "ab") as f:
+        f.write(b"".join(b"held-%d\n" % i for i in range(6000)))
+    _write_member_dbs(home)
+    bodies.clear()
+    ingest.main()
+    assert len(bodies) == 5
+    sent = "".join(bodies)
+    assert "Zebediah" not in sent
+    assert '"held-0"' in sent and '"held-5999"' in sent
+    cur = ingest._load_cursors(state / "cursors.json")
+    for a in _HELD:
+        assert cur[a]["offset"] == files[a].stat().st_size
+        assert "held" not in cur[a]
+
+
+def test_held_app_without_cursor_keeps_lines_written_while_held(tmp_path,
+                                                                monkeypatch):
+    log = tmp_path / "seerr.log"
+    log.write_bytes(b"old\n")
+    ingest, home, state, bodies = _privacy_setup(tmp_path, monkeypatch,
+                                                 {"seerr": log})
+    (state / "cursors.json").unlink()
+    ingest.main()
+    with open(log, "ab") as f:
+        f.write(b"written-while-held\n")
+    _write_member_dbs(home)
+    ingest.main()
+    assert "written-while-held" in "".join(bodies)
