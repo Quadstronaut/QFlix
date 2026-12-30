@@ -242,6 +242,20 @@ def test_parse_line_masks_identity(monkeypatch):
     assert rec["message"].endswith("<member> <<email>> from <ip>")
 
 
+@pytest.mark.parametrize("text,level,message", [
+    ("Zebediah logged in", "unknown", "<member> logged in"),
+    ("Some.one@example.org logged in", "unknown", "<email> logged in"),
+    ("Error from Zebediah", "ERROR", "from <member>"),
+    ("[Info] started", "INFO", "started"),
+])
+def test_parse_line_never_takes_a_name_for_the_level(monkeypatch, text, level, message):
+    monkeypatch.setattr(logs.log_privacy, "load_members", lambda: ["Zebediah"])
+    logs.member_list.cache_clear()
+    got = logs.parse_line("2026-05-15 10:00:00 " + text, source="x.log")
+    assert (got["level"], got["message"]) == (level, message)
+    assert got["ts"].startswith("2026-05-15T")
+
+
 def test_parse_line_without_member_list_still_masks_patterns(monkeypatch):
     _fake_members(monkeypatch,
                   logs.log_privacy.MemberListUnavailable("cannot read x.db"))

@@ -452,10 +452,22 @@ def parse_line(line: str, *, source: str, zone: str | None = None) -> dict:
         m = pat.match(line)
         if m:
             gd = m.groupdict()
+            level = _normalize_level(gd.get("lvl"))
+            message = gd.get("msg") or ""
+            # The last pattern takes any capitalised word for the level. In a
+            # line without one that can be a name or the first half of an
+            # email: then everything after the time stamp is the message.
+            if pat is _TS_PATTERNS[-1] and gd.get("lvl"):
+                rest = line[m.end("ts"):].strip()
+                word = rest[:len(rest) - len(message)]
+                members = member_list()[0]
+                if (log_privacy.mask(rest, members)
+                        != word + log_privacy.mask(message, members)):
+                    level, message = "unknown", rest
             return {
                 "ts": _normalize_ts(gd.get("ts"), tz),
-                "level": _normalize_level(gd.get("lvl")),
-                "message": log_privacy.mask(gd.get("msg") or "", member_list()[0]),
+                "level": level,
+                "message": log_privacy.mask(message, member_list()[0]),
                 "source_file": source,
             }
     return {"ts": None, "level": "unknown",
