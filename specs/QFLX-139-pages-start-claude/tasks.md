@@ -10,7 +10,7 @@ body_sha: 2f3deb417594cc706a47299f14db1b506ce2475bb8fa986c48304f0449adb945
 
 Each task is one agent run: under 10 files, one check command. Tasks with no `needs` between them run in parallel. Start only after QFLX-138 is merged into this branch.
 
-- [ ] **T1** Page queue, limits and the Claude line on pages
+- [x] **T1** Page queue, limits and the Claude line on pages
   - covers: FR-FIX-01, FR-FIX-04, FR-PAGE-01
   - files: `scripts/maint/lib/fix_jobs.py`, `scripts/maint/lib/notify.py`, `scripts/maint/lib/manifest.py`, `manifest/apps.yaml`, `tests/unit/test_fix_jobs.py`, `tests/unit/test_notify*.py`
   - check: `python -m pytest tests/unit -q -k "fix_jobs or notify or manifest or paging"`
