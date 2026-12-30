@@ -138,7 +138,7 @@ if [ "$frag_state" != identical ]; then
   fi
   cp "$NEW" "$FRAG"; chmod 644 "$FRAG"
   if ! out="$("$NGINX_BIN" -t -p "$NGX/" -c nginx.conf 2>&1)" \
-     || ! printf '%s\n' "$out" | grep -q 'test is successful'; then
+     || ! grep -q 'test is successful' <<<"$out"; then
     if [ -n "$bak" ]; then cp -p "$bak" "$FRAG"; else rm -f "$FRAG"; fi
     printf '%s\n' "$out" >&2
     fail "nginx -t rejected the fragment; previous state restored, nginx untouched"

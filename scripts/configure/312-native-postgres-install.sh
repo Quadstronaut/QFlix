@@ -507,7 +507,7 @@ ldd_gate() {   # DIR: every binary we run must resolve all its libraries
   for b in postgres initdb pg_ctl psql pg_dump pg_dumpall pg_restore; do
     [ -x "$1/$b" ] || { echo "$b missing in $1" >&2; return 1; }
     out="$("$LDD" "$1/$b" 2>&1)" || { echo "ldd $b failed" >&2; return 1; }
-    if printf '%s\n' "$out" | grep -q 'not found'; then
+    if grep -q 'not found' <<<"$out"; then
       echo "ldd $b: $(printf '%s\n' "$out" | grep 'not found' | head -3 | tr '\n' ' ')" >&2; return 1
     fi
   done
@@ -848,7 +848,7 @@ do_post_upgrade() {
   local b out
   for b in postgres pg_ctl initdb; do
     out="$("$LDD" "$d/$b" 2>&1)" || die "ldd $b failed"
-    printf '%s\n' "$out" | grep -q 'not found' && die "ldd $b: missing libraries"
+    grep -q 'not found' <<<"$out" && die "ldd $b: missing libraries"
   done
   out="$("$d/postgres" --version 2>&1)" || die "postgres --version failed"
   case "$out" in *"PostgreSQL) ${v%%-*}"*) ;; *) die "postgres --version says '$out', want ${v%%-*}" ;; esac

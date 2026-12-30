@@ -121,7 +121,7 @@ NSKIP=$(( $(printf "%s\n" "$CRONTAB" | grep -c . || true) - NJOBS ))
 MISSING=""
 while IFS= read -r want; do
   [ -z "$want" ] && continue
-  if ! printf "%s\n" "$JOBLINES" | grep -qF -- "$want"; then
+  if ! grep -qF -- "$want" <<<"$JOBLINES"; then
     MISSING="$MISSING $want"
   fi
 done <<< "$DECLARED"
