@@ -26,7 +26,7 @@ Each task is one agent run: under 10 files, one check command. Tasks with no `ne
   - tier: standard
   - type: code
 
-- [ ] **T3** Review agent evidence goes through the filter
+- [x] **T3** Review agent evidence goes through the filter
   - covers: FR-LOG-03
   - files: `scripts/local-llm/qflix-rea.ps1`, `tests/unit/test_log_privacy.py`
   - check: `python -m pytest tests/unit/test_log_privacy.py -q`
