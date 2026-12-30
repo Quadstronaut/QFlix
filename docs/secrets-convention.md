@@ -21,7 +21,9 @@ back-compat).
 
 | File | Purpose | Source |
 |---|---|---|
-| `htpasswd.password` | Shared admin password (outer Ultra.cc htpasswd + Listmonk rotated to match) | Ultra.cc panel (outer htpasswd), operator-captured; consumed by 91-nginx-root-to-dash.sh + 43-listmonk-install.sh |
+| `htpasswd.password` | Web server password (`~/www/.htpasswd`; guards `/webdav`). Fallback for every service below that has no password file of its own | operator; changed on the box, see `rotation-runbook.md` |
+| `listmonk.admin_password` (optional) | Listmonk admin login (QFLX-126). Used first by `43-listmonk-install.sh`; absent or empty = `htpasswd.password` | Listmonk admin UI |
+| `sabnzbd.password` (optional) | SABnzbd web login (QFLX-126). Used first by `90-sabnzbd-usenet-install.sh`; absent or empty = `htpasswd.password` | SABnzbd, Config, General |
 | `prowlarr.key` / `.port` / `.urlbase` | Prowlarr API | `~/.apps/prowlarr/config.xml` ApiKey + bootstrap-discover.sh |
 | `sonarr.key` / `sonarr2.key` / `radarr.key` / `radarr2.key` (+ `.port` + `.urlbase` each) | *arr API + listener | bootstrap-discover.sh scrapes config.xml + nginx upstream port |
 | `bazarr.key` / `bazarr2.key` (+ `.port`, `.urlbase`) | Subtitles API | UI / 06-bazarr2.sh |
@@ -43,7 +45,7 @@ back-compat).
 | ~~`komga.*` / `kavita.*` / `audiobookshelf.*` / `calibre-web.*`~~ | **RETIRED 2026-08-16** — books stack decommissioned; purged from `~/secrets/` and `~/.opt/secrets/` | n/a |
 | `tdarr.server_port` / `.api_key` | Tdarr Server | 50-tdarr-install.sh |
 | `uptimekuma.key` / `.port` (+ `.host` for off-box) | Kuma API (metrics scrape + push-token bootstrap) | UI → Settings → API |
-| `uptimekuma.password` (optional) | Kuma admin login (QFLX-126). Tried FIRST by `bootstrap-kuma-monitors.py`, `72-mcp-workstation-kuma-monitor.py` and `audit-kuma-state.py` (`lib/kuma_auth.py`); absent or empty = order stays `htpasswd.password` then `shared-admin.password`. Lets Kuma rotate without touching the shared password. | Kuma UI → Settings → Profile |
+| `uptimekuma.password` (optional) | Kuma admin login (QFLX-126). Tried FIRST by `bootstrap-kuma-monitors.py`, `72-mcp-workstation-kuma-monitor.py`, `audit-kuma-state.py` (`lib/kuma_auth.py`), `migrate/kuma_channels.py` and `ops/tautulli-gate-watch.sh`; absent or empty = order stays `htpasswd.password` then `shared-admin.password`. Lets Kuma rotate without touching the shared password. | Kuma UI → Settings → Profile |
 | `kuma-push-tokens.json` | Per-monitor push tokens. **Two consumers, two copies:** (a) the seedbox copy at `~/secrets/kuma-push-tokens.json` is read by `manitoba-maint-pusher.service` and the canary push pipeline; (b) the local-repo copy at `secrets/kuma-push-tokens.json` is read by `scripts/local/qflix-collect.ps1` (Windows scheduled task) for the workstation-side push. Both are written by `scripts/maint/bootstrap-kuma-monitors.py` when run from that host. Keys for apps and canaries are slug-style (`sonarr`, `canary-quota`). Keys for entries in `manifest.kuma_external_monitors` that are PUSH-typed (e.g. `QFlix Collect (workstation)`) use the **Kuma display name verbatim** — that's what `Push-Kuma` in `qflix-collect.ps1` looks up. The bootstrap seeds from any existing token file before writing, so operator-placed keys survive across runs. |
 | `vlogs.port` | VictoriaLogs loopback port | 80-vlogs-install.sh |
 | ~~`flaresolverr.port`~~ | RETIRED 2026-10-11 with FlareSolverr (QFLX-26); purged from the box | — |

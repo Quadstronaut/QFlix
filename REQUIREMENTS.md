@@ -295,6 +295,8 @@ The numbered requirements, and nothing else. A job that needs requirements or ta
 - Acceptance:
   - THE SYSTEM SHALL read secrets only from the untracked secrets directory and write them mode 600.
   - IF a secret file on the box grants any group or world permission THEN THE SYSTEM SHALL report it as a live audit finding (L-04).
+  - WHERE a service has a password file of its own THE SYSTEM SHALL use that file first in every script that logs in to or installs the service, and the shared password only when the file is missing or empty.
+  - WHEN a new box is prepared THE SYSTEM SHALL copy the password file of every service that has one, and SHALL go on without an error when an optional file is missing.
 
 ### FR-DEP-01 Release path
 
