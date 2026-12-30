@@ -23,13 +23,15 @@ for s in usenet.host usenet.port usenet.user usenet.pass nzbgeek.key sonarr.key 
   secret_exists "$s" || die "missing secret: $s"
 done
 
-# --- 1. Install SABnzbd if absent (reuses the shared htpasswd password) -------
+# --- 1. Install SABnzbd if absent (own password file, else the shared one) -----
 if sshm 'test -d ~/.apps/sabnzbd' ; then
   log_info "SABnzbd already installed."
 else
   log_info "Installing SABnzbd via Ultra.cc app CLI..."
   # app-sabnzbd install emits JSON: {"data":{"port":17007,"version":...},...}
-  sshm 'P=$(cat ~/secrets/htpasswd.password); app-sabnzbd install -p "$P"' | tail -3
+  # BEGIN password-choice
+  sshm 'f=~/secrets/sabnzbd.password; [ -s "$f" ] || f=~/secrets/htpasswd.password; P=$(cat "$f"); app-sabnzbd install -p "$P"' | tail -3
+  # END password-choice
 fi
 
 # --- 2. Capture SABnzbd api key + loopback port into secrets ------------------
