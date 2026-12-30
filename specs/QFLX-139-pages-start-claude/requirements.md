@@ -3,7 +3,7 @@ spec: QFLX-139-pages-start-claude
 phase: requirements
 status: approved
 baseline: REQUIREMENTS.md@7616cff2
-approved: 2026-12-29
+approved: 2026-12-30
 body_sha: f614c31a4c7f6afce8a2e9cb6b472ba09ad79b76da3c1adeeb27d01c0e2e0643
 ---
 # Alerts that page also start Claude: requirements
