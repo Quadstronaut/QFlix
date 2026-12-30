@@ -97,6 +97,10 @@ jobs:
         # the S2 one (qflix-rea.ps1) only on the workstation, skipping loudly.
         run: ./tests/local-llm/test-task-installers-headless.ps1
 
+      - name: Tunnel watchdog library tests (always run)
+        shell: pwsh
+        run: ./tests/local-llm/test-tunnel-lib.ps1
+
       - name: REA suite (always run)
         shell: pwsh
         # Unconditional since 2026-09-27. tests/local-llm/test-qflix-rea.ps1
