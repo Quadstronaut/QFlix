@@ -1,8 +1,10 @@
 ---
 spec: QFLX-139-pages-start-claude
 phase: tasks
-status: draft
+status: approved
 variant: quick
+approved: 2026-12-29
+body_sha: 2f3deb417594cc706a47299f14db1b506ce2475bb8fa986c48304f0449adb945
 ---
 # Alerts that page also start Claude: tasks
 

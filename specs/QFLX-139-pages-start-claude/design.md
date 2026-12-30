@@ -1,7 +1,9 @@
 ---
 spec: QFLX-139-pages-start-claude
 phase: design
-status: draft
+status: approved
+approved: 2026-12-29
+body_sha: e658bb936806d852b23c3ab3a4d09270685a8351878ba9a69730d7001623afbe
 ---
 # Alerts that page also start Claude: design
 
