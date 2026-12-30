@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -180,3 +181,77 @@ def test_filter_without_member_list_writes_nothing(tmp_path):
     assert res.stdout == b""
     assert b"tautulli.db" in res.stderr
     assert b"Marigold" not in res.stderr
+
+
+# -- review agent -------------------------------------------------------------
+
+REA_PS1 = HERE / "scripts" / "local-llm" / "qflix-rea.ps1"
+
+
+def _remote_script() -> str:
+    text = REA_PS1.read_text(encoding="utf-8").replace("\r\n", "\n")
+    start = text.index("$bash = @'\n") + len("$bash = @'\n")
+    return text[start:text.index("\n'@", start)]
+
+
+def _collect_cap_source() -> str:
+    script = _remote_script()
+    start = script.index('MASK="')
+    return script[start:script.index("\n}\n", start) + 3]
+
+
+def test_rea_remote_output_is_piped_through_the_filter():
+    body = _collect_cap_source()
+    assert 'MASK="$HOME/scripts/mcp/log_privacy.py"' in body
+    assert '( "$@" 2>&1 || true ) | python3 "$MASK" --filter > "$TMP/.masked.$name"' in body
+    # every section reaches the output through that one function
+    assert _remote_script().count('base64 -w0 > "$TMP/') == 1
+
+
+def _git_bash():
+    if os.name != "nt":
+        return shutil.which("bash")
+    for root, tail in (("USERPROFILE", "scoop/apps/git/current/bin/bash.exe"),
+                       ("ProgramFiles", "Git/bin/bash.exe")):
+        path = Path(os.environ.get(root, "")) / tail
+        if path.is_file():
+            return str(path)
+    return None
+
+
+def _run_collect_cap(home: Path, tmp: Path, cap: int, line: str) -> str:
+    """One section through the shipped collect_cap; returns its decoded text."""
+    bash = _git_bash()
+    if bash is None:
+        pytest.skip("needs Git Bash")
+    mcp = home / "scripts" / "mcp"
+    mcp.mkdir(parents=True)
+    shutil.copy(HERE / "scripts" / "mcp" / "log_privacy.py", mcp)
+    tmp.mkdir()
+    script = "\n".join([
+        "set -u",
+        'python3() { "%s" "$@"; }' % Path(sys.executable).as_posix(),
+        'TMP="%s"' % tmp.as_posix(),
+        _collect_cap_source(),
+        "collect_cap demo %d printf '%%s\\n' '%s'" % (cap, line),
+        'base64 -d < "$TMP/demo"',
+    ])
+    env = dict(os.environ, HOME=home.as_posix(), USERPROFILE=str(home))
+    res = subprocess.run([bash, "-s"], input=script.encode("utf-8"),
+                         capture_output=True, env=env, timeout=60)
+    assert res.returncode == 0, res.stderr
+    return res.stdout.decode("utf-8")
+
+
+def test_rea_section_is_masked(tmp_path):
+    home = tmp_path / "home"
+    _make_dbs(home)
+    got = _run_collect_cap(home, tmp_path / "t", 3000, "Marigold from 8.8.8.8")
+    assert got == "<member> from <ip>\n"
+
+
+def test_rea_section_is_withheld_without_member_list(tmp_path):
+    got = _run_collect_cap(tmp_path / "home", tmp_path / "t", 3000,
+                           "Marigold from 8.8.8.8")
+    assert got.startswith("# collector-error: section=demo")
+    assert "Marigold" not in got and "8.8.8.8" not in got
