@@ -209,6 +209,7 @@ sshm 'mkdir -p ~/scripts/maint/lib ~/scripts/maint/systemd ~/scripts/ops ~/.opt/
     scripts/maint/qflix-audit-live.py \
     scripts/maint/qflix-vlogs-ingest.py \
     scripts/mcp/logs.py \
+    scripts/mcp/log_privacy.py \
     scripts/mcp/collect.py \
     scripts/mcp/missing.py \
     scripts/mcp/unstick.py \
@@ -486,6 +487,8 @@ chmod +x ~/scripts/maint/qflix-audit-live.py
 mkdir -p ~/scripts/mcp
 cp -f "$STG"/scripts/maint/qflix-vlogs-ingest.py ~/scripts/maint/qflix-vlogs-ingest.py
 chmod +x ~/scripts/maint/qflix-vlogs-ingest.py
+# QFLX-137: logs.py imports log_privacy.py, so it goes first.
+cp -f "$STG"/scripts/mcp/log_privacy.py ~/scripts/mcp/log_privacy.py
 cp -f "$STG"/scripts/mcp/logs.py ~/scripts/mcp/logs.py
 # QFLX-63: the rest of the mcp code the maint jobs above depend on. The reaper,
 # torrent and anime janitors import lib.arr_client / lib.qbit_client from
@@ -512,7 +515,7 @@ chmod 755 ~/scripts/mcp/logs.py ~/scripts/mcp/collect.py ~/scripts/mcp/missing.p
           ~/scripts/mcp/unstick.py ~/scripts/mcp/app_status.py \
           ~/scripts/mcp/lib/arr_client.py \
           ~/scripts/mcp/lib/maint_state.py ~/scripts/mcp/lib/qbit_client.py \
-          ~/scripts/mcp/lib/sab_client.py
+          ~/scripts/mcp/lib/sab_client.py ~/scripts/mcp/log_privacy.py
 # QFLX-63: nightly Plex/Seerr -> Listmonk subscriber reconcile, run from cron
 # (Step 8b writes the line). Shipped here, not by 43-listmonk-install.sh: 43
 # rewrites config.toml and restarts listmonk, so it is not something a routine

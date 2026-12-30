@@ -77,6 +77,7 @@ sshm 'mkdir -p ~/.opt/_maint_stage'
     scripts/maint/systemd/manitoba-maint-canary-vlogs-stall.timer \
     scripts/maint/qflix-vlogs-ingest.py \
     scripts/mcp/logs.py \
+    scripts/mcp/log_privacy.py \
     scripts/canaries/vlogs-stall.sh \
 ) | sshm 'tar -xf - -C ~/.opt/_maint_stage'
 
@@ -93,6 +94,7 @@ cp -f "$STG"/scripts/maint/qflix-vlogs-ingest.py                           ~/scr
 chmod +x ~/scripts/maint/qflix-vlogs-ingest.py
 # QFLX-50: the ingester imports ~/scripts/mcp/logs.py; ship it so a first
 # install does not depend on 70-mcp having run.
+cp -f "$STG"/scripts/mcp/log_privacy.py                                    ~/scripts/mcp/
 cp -f "$STG"/scripts/mcp/logs.py                                           ~/scripts/mcp/
 cp -f "$STG"/scripts/canaries/vlogs-stall.sh                               ~/scripts/canaries/
 chmod +x ~/scripts/canaries/vlogs-stall.sh

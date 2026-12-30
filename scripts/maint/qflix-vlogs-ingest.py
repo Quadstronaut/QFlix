@@ -437,12 +437,29 @@ def main() -> int:
     skipped_dormant = 0
     cursors_path = STATE_DIR / "cursors.json"
     cursors = _load_cursors(cursors_path)
+    logs_mod.member_list.cache_clear()  # one read per run (QFLX-137)
 
     for app in apps:
         plan = logs_mod.route(app)
         new_cur = None          # file cursor to commit once the POST lands
         span: dict = {}         # bytes this cycle read (QFLX-116 retry proof)
         jcur_file = jcur_prev = None
+        held = logs_mod.held_back(app)
+        if held:
+            # Nothing is read, so the position stays. `held` on the cursor lifts
+            # the --tail cap on the next good read, so the backlog is not cut.
+            print(f"{app}: {held}")
+            failures += 1
+            if plan.get("kind") == "file":
+                cur = cursors.get(app)
+                if not cur:
+                    # Never seen: start at today's end of file, so what is
+                    # written while held is still there afterwards.
+                    cur = _read_new_lines(plan["path"], None, tail=args.tail)[1]
+                    cur["path"] = plan["path"]
+                cursors[app] = {**cur, "held": True}
+                _save_cursors(cursors_path, cursors)
+            continue
         try:
             if plan.get("kind") == "file":
                 path = plan["path"]
@@ -452,9 +469,12 @@ def main() -> int:
                     # offset means nothing in the new file.
                     cur = None
                 line_ids: list = []
-                raw, new_cur = _read_new_lines(path, cur, tail=args.tail, ids=line_ids,
+                tail = sys.maxsize if cur and cur.get("held") else args.tail
+                raw, new_cur = _read_new_lines(path, cur, tail=tail, ids=line_ids,
                                                span=span)
                 new_cur["path"] = path
+                if span:
+                    new_cur.pop("held", None)
                 if raw is None:
                     # First sight of this app: one last window/tail read so the
                     # switch-over drops nothing, then the cursor (at EOF) rules.
