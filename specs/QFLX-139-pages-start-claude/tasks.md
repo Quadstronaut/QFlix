@@ -26,7 +26,7 @@ Each task is one agent run: under 10 files, one check command. Tasks with no `ne
   - tier: hard
   - type: code
 
-- [x] **T3** The fixer cycle: post, run Claude, verify, post
+- [ ] **T3** The fixer cycle: post, run Claude, verify, post
   - covers: FR-FIX-01, FR-FIX-02, FR-FIX-03, FR-FIX-05
   - files: `scripts/maint/page-fixer.py`, `tests/unit/test_page_fixer.py`
   - check: `python -m pytest tests/unit/test_page_fixer.py tests/unit/test_fix_jobs.py tests/unit/test_fixer_tools.py -q`
