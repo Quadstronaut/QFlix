@@ -27,6 +27,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import log_privacy
+
 HOME = Path.home()
 
 # slug → routing plan
@@ -419,6 +421,29 @@ def _to_utc(s: str, tz=None) -> str:
 _ANSI_SGR = re.compile(r"\x1b\[[0-9;]*m")
 
 
+# -- Member identity (QFLX-137) -----------------------------------------------
+
+@functools.lru_cache(maxsize=1)
+def member_list() -> tuple[tuple[str, ...], str | None]:
+    """(member names, why they are unavailable or None), read once per run.
+
+    The failure is cached too: parse_line asks for every line, and a locked
+    database would cost its timeout each time.
+    """
+    try:
+        return tuple(log_privacy.load_members()), None
+    except log_privacy.MemberListUnavailable as exc:
+        return (), str(exc)
+
+
+def held_back(app: str) -> str | None:
+    """Why `app`'s log must not be collected now, or None."""
+    if app not in log_privacy.HOLD_BACK:
+        return None
+    cause = member_list()[1]
+    return f"held-back member list unavailable: {cause}" if cause else None
+
+
 def parse_line(line: str, *, source: str, zone: str | None = None) -> dict:
     """`zone` overrides the per-source policy for ZONE-LESS stamps (tests)."""
     tz = _tz_for_policy(zone or zone_policy_for(source))
@@ -427,13 +452,27 @@ def parse_line(line: str, *, source: str, zone: str | None = None) -> dict:
         m = pat.match(line)
         if m:
             gd = m.groupdict()
+            level = _normalize_level(gd.get("lvl"))
+            message = gd.get("msg") or ""
+            # The last pattern takes any capitalised word for the level. In a
+            # line without one that can be a name or the first half of an
+            # email: then everything after the time stamp is the message.
+            if pat is _TS_PATTERNS[-1] and gd.get("lvl"):
+                rest = line[m.end("ts"):].strip()
+                word = rest[:len(rest) - len(message)]
+                members = member_list()[0]
+                if (log_privacy.mask(rest, members)
+                        != word + log_privacy.mask(message, members)):
+                    level, message = "unknown", rest
             return {
                 "ts": _normalize_ts(gd.get("ts"), tz),
-                "level": _normalize_level(gd.get("lvl")),
-                "message": gd.get("msg") or "",
+                "level": level,
+                "message": log_privacy.mask(message, member_list()[0]),
                 "source_file": source,
             }
-    return {"ts": None, "level": "unknown", "message": line, "source_file": source}
+    return {"ts": None, "level": "unknown",
+            "message": log_privacy.mask(line, member_list()[0]),
+            "source_file": source}
 
 
 _DURATION_RE = re.compile(r"^(\d+)([smhd])$")
@@ -499,6 +538,9 @@ def _journalctl(unit: str, since: str, n: int) -> list[str]:
 
 
 def collect_for(app: str, *, since: str, tail: int) -> dict:
+    held = held_back(app)
+    if held:
+        return {"app": app, "error": held, "lines": []}
     plan = route(app)
     if plan["kind"] == "file":
         # Honour --since here so the file branch answers the same question the

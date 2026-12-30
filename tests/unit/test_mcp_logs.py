@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 HERE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(HERE / "scripts" / "mcp"))
 
@@ -212,3 +214,71 @@ def test_parse_line_zoneless_python_logging_follows_source_zone():
     line = "2026-10-10 00:11:43,312 x [INFO] m"
     assert logs.parse_line(line, source="s", zone="UTC")["ts"] == "2026-10-10T00:11:43.312Z"
     assert logs.parse_line(line, source="s", zone="LOCAL")["ts"] == "2026-10-09T22:11:43.312Z"
+
+
+# --- QFLX-137: member identity is masked (all data invented) ------------------
+
+def _fake_members(monkeypatch, result):
+    def load():
+        if isinstance(result, Exception):
+            raise result
+        return result
+    monkeypatch.setattr(logs.log_privacy, "load_members", load)
+    logs.member_list.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_member_list():
+    logs.member_list.cache_clear()
+    yield
+    logs.member_list.cache_clear()
+
+
+def test_parse_line_masks_identity(monkeypatch):
+    _fake_members(monkeypatch, ["Zebediah"])
+    rec = logs.parse_line(
+        "2026-05-12T07:00:13Z [Info] zebediah <zz@example.org> from 8.8.8.8",
+        source="x")
+    assert rec["message"].endswith("<member> <<email>> from <ip>")
+
+
+@pytest.mark.parametrize("text,level,message", [
+    ("Zebediah logged in", "unknown", "<member> logged in"),
+    ("Some.one@example.org logged in", "unknown", "<email> logged in"),
+    ("Error from Zebediah", "ERROR", "from <member>"),
+    ("[Info] started", "INFO", "started"),
+])
+def test_parse_line_never_takes_a_name_for_the_level(monkeypatch, text, level, message):
+    monkeypatch.setattr(logs.log_privacy, "load_members", lambda: ["Zebediah"])
+    logs.member_list.cache_clear()
+    got = logs.parse_line("2026-05-15 10:00:00 " + text, source="x.log")
+    assert (got["level"], got["message"]) == (level, message)
+    assert got["ts"].startswith("2026-05-15T")
+
+
+def test_parse_line_without_member_list_still_masks_patterns(monkeypatch):
+    _fake_members(monkeypatch,
+                  logs.log_privacy.MemberListUnavailable("cannot read x.db"))
+    rec = logs.parse_line("mail zz@example.org from 8.8.8.8", source="x")
+    assert rec["message"] == "mail <email> from <ip>"
+
+
+@pytest.mark.parametrize("app", ["seerr", "tautulli", "plex", "listmonk", "nginx"])
+def test_collect_for_holds_back_app_without_member_list(monkeypatch, app):
+    _fake_members(monkeypatch,
+                  logs.log_privacy.MemberListUnavailable("cannot read x.db"))
+    monkeypatch.setattr(logs, "_tail_file",
+                        lambda *a: pytest.fail("a held-back log was read"))
+    got = logs.collect_for(app, since="24h", tail=10)
+    assert got["lines"] == []
+    assert "member list unavailable" in got["error"] and "x.db" in got["error"]
+
+
+def test_collect_for_other_app_collects_without_member_list(monkeypatch):
+    _fake_members(monkeypatch,
+                  logs.log_privacy.MemberListUnavailable("cannot read x.db"))
+    monkeypatch.setattr(logs, "route", lambda a: {"kind": "file", "path": "/x/s.txt"})
+    monkeypatch.setattr(logs, "_file_is_dormant", lambda *a, **k: False)
+    monkeypatch.setattr(logs, "_tail_file", lambda *a: ["from 8.8.8.8"])
+    got = logs.collect_for("sonarr", since="24h", tail=10)
+    assert "error" not in got and got["lines"][0]["message"] == "from <ip>"

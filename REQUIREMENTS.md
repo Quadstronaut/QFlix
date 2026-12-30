@@ -287,6 +287,7 @@ The numbered requirements, and nothing else. A job that needs requirements or ta
   - THE SYSTEM SHALL not surface any member's viewing activity (who watched what, who is streaming now) in any dashboard, tool, report or log the repo produces; content presence and counts are allowed.
   - THE SYSTEM SHALL keep member emails, usernames and real hostnames out of every tracked file, enforced by tests over `git ls-files`.
   - WHEN a member address must appear in an operator message THE SYSTEM SHALL mask it.
+  - Member identity in collected logs: FR-LOG-03 and FR-LOG-04.
 
 ### FR-SEC-01 Secrets
 
@@ -361,6 +362,27 @@ The numbered requirements, and nothing else. A job that needs requirements or ta
   - THE SYSTEM SHALL take a snapshot every hour, compare the last three, and replace at most 10 stuck downloads a day.
   - IF the matching Sonarr or Radarr is red THEN THE SYSTEM SHALL refuse to replace anything on it.
   - THE SYSTEM SHALL keep snapshots 30 days, collected logs 7 days and events 365 days.
+
+### FR-LOG-03 Member identity is masked in collected logs (added)
+
+- Satisfied by: `scripts/mcp/log_privacy.py`, `scripts/mcp/logs.py` (`parse_line`), `scripts/local-llm/qflix-rea.ps1` (`collect_cap`), `tests/unit/test_log_privacy.py`
+- Story: As a member, I want my name and address kept out of the collected logs, so that nobody who reads them learns who I am.
+- Acceptance:
+  - WHEN a collected log line contains an email address THE SYSTEM SHALL replace it with `<email>`.
+  - WHEN it contains a public internet address, version 4 or 6, THE SYSTEM SHALL replace it with `<ip>`.
+  - WHEN it contains the name of a member known to Seerr or Tautulli, in any letter case and as a whole word, THE SYSTEM SHALL replace it with `<member>`.
+  - WHERE a member's name is shorter than 5 characters THE SYSTEM SHALL replace it only next to a word that marks a user, such as `user`, `username` or `friendly_name`, so that ordinary words survive.
+  - THE SYSTEM SHALL apply this before a line is stored, returned by a workstation tool, or handed to the review agent.
+  - THE SYSTEM SHALL keep private addresses, version numbers and the operator's own account name readable.
+
+### FR-LOG-04 No member list, no member-facing logs (added)
+
+- Satisfied by: `scripts/mcp/log_privacy.py` (`load_members`), `scripts/maint/qflix-vlogs-ingest.py`, `scripts/mcp/logs.py` (`collect_for`)
+- Story: As a member, I want logs held back when my name cannot be recognized, so that a broken database does not expose me.
+- Acceptance:
+  - IF the member list cannot be read THEN THE SYSTEM SHALL hold back the logs of Seerr, Tautulli, Plex, Listmonk and nginx, and report an error that names the cause without naming a member.
+  - WHEN the list can be read again THE SYSTEM SHALL collect the held-back lines, so that none is lost.
+  - WHILE the list cannot be read THE SYSTEM SHALL keep collecting every other app, with emails and public addresses masked.
 
 ### FR-WS-01 Workstation tool server (added)
 

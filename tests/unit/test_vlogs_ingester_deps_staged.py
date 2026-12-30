@@ -19,19 +19,24 @@ DRIFT = REPO / "scripts" / "canaries" / "deploy-drift.sh"
 
 def _repo_local_imports() -> set[str]:
     """Repo paths of modules the ingester imports from scripts/mcp or
-    scripts/maint (everything else is stdlib)."""
-    tree = ast.parse(INGESTER.read_text(encoding="utf-8"))
-    names = set()
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Import):
-            names |= {a.name.split(".")[0] for a in n.names}
-        elif isinstance(n, ast.ImportFrom) and n.module and n.level == 0:
-            names.add(n.module.split(".")[0])
-    out = set()
-    for name in names:
-        for d in ("mcp", "maint"):
-            if (REPO / "scripts" / d / f"{name}.py").is_file():
-                out.add(f"scripts/{d}/{name}.py")
+    scripts/maint, directly or through another of them (everything else is
+    stdlib)."""
+    out: set[str] = set()
+    todo = [INGESTER]
+    while todo:
+        tree = ast.parse(todo.pop().read_text(encoding="utf-8"))
+        names = set()
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Import):
+                names |= {a.name.split(".")[0] for a in n.names}
+            elif isinstance(n, ast.ImportFrom) and n.module and n.level == 0:
+                names.add(n.module.split(".")[0])
+        for name in names:
+            for d in ("mcp", "maint"):
+                rel = f"scripts/{d}/{name}.py"
+                if rel not in out and (REPO / rel).is_file():
+                    out.add(rel)
+                    todo.append(REPO / rel)
     return out
 
 
@@ -45,6 +50,8 @@ def _need() -> set[str]:
 
 def test_ingester_imports_resolve_to_something():
     assert "scripts/mcp/logs.py" in _repo_local_imports()
+    # QFLX-137: reached only through logs.py.
+    assert "scripts/mcp/log_privacy.py" in _repo_local_imports()
 
 
 def test_240_stages_and_copies_ingester_and_every_import():
