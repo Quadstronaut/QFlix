@@ -60,6 +60,21 @@ paging:
   "QFlix Fleet": "correlated storm aggregate = many apps down together; members notice"
   "Canary REA Liveness": "dead-man of the weekly summary itself; without it a dead weekly audit tells nobody"
 
+# QFLX-139: every page above also starts Claude on the box (lib/fix_jobs.py),
+# paid from the API credit. Off switch: ~/.opt/maint/page-fixer/off.
+fixer:
+  model: claude-sonnet-5-6
+  job_usd: 5                 # one job stops at this
+  day_usd: 20                # UTC day; at or above it Claude is not started
+  month_usd: 100             # UTC month
+  job_minutes: 25
+  settle_minutes: 10         # still DOWN this long after Claude = operator needed
+  jobs_per_monitor_day: 2    # per monitor, last 24 hours
+  read_only_monitors:        # Claude reports the cause and changes nothing
+    - "QFlix Entitlement Gate"
+    - "Canary Quota"
+    - "Canary REA Liveness"
+
 apps:
 
   # --- Media-stack apps (born as Ultra.cc app-<slug> installs; every one

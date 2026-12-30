@@ -57,7 +57,8 @@ def test_notify_posts_to_discord_webhook(tmp_path, monkeypatch):
     assert posted_to == ["https://discord.com/api/webhooks/12345/abcDEF"]
     assert posted_payload[0]["username"] == "manitoba-maint"
     embeds = posted_payload[0]["embeds"]
-    assert embeds[0]["description"] == "hello via webhook"
+    # QFLX-139: the Claude line follows the message (pinned in test_fix_jobs.py).
+    assert embeds[0]["description"].splitlines()[0] == "hello via webhook"
     assert embeds[0]["color"] > 0
 
 
