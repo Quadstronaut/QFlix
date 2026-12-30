@@ -3,8 +3,8 @@ spec: QFLX-137-mask-member-identity-logs
 phase: tasks
 status: approved
 variant: quick
-approved: 2026-12-29
-body_sha: 7bf64dfd712f4e31582018bc7dc5e9cb88ba5209e6a350d56dd38737d67b73ce
+approved: 2026-12-30
+body_sha: ab26957315a27d06fc283786a4cf274e695bc1944793723ef311ebb1b8eacfc6
 ---
 # Mask member identity in collected logs: tasks
 
@@ -38,9 +38,17 @@ Each task is one agent run: under 10 files, one check command. Tasks with no `ne
   - covers: FR-LOG-03, FR-LOG-04
   - files: `REQUIREMENTS.md`
   - check: `bash tests/run.sh -q`
-  - needs: T2, T3
+  - needs: T2, T3, T5
   - tier: standard
   - type: docs
+
+- [ ] **T5** A name can not pass as the log level; test setup knows the filter
+  - covers: FR-LOG-03
+  - files: `scripts/mcp/logs.py`, `tests/unit/test_mcp_logs.py`, `tests/unit/test_rea_collect_freshness.py`, `tests/unit/test_log_privacy.py`
+  - check: `python -m pytest tests/unit/test_mcp_logs.py tests/unit/test_rea_collect_freshness.py tests/unit/test_log_privacy.py tests/unit/test_no_pii_in_repo.py -q`
+  - needs: T2, T3
+  - tier: standard
+  - type: code
 
 ## Operator steps (not run by agents)
 
