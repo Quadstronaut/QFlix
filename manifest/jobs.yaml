@@ -177,6 +177,12 @@ jobs:
     # nobody files a ticket saying "I still have access".
     kuma_monitor: "QFlix Entitlement Gate"
 
+  # QFLX-139: every minute, answers a new page with Claude. It pushes its own
+  # monitor every cycle, also while the off switch is set and while Claude works.
+  manitoba-maint-page-fixer:
+    timer: scripts/maint/systemd/manitoba-maint-page-fixer.timer
+    kuma_monitor: "QFlix Page Fixer"
+
   manitoba-maint-audit:
     timer: scripts/maint/systemd/manitoba-maint-audit.timer
     kuma_monitor: "QFlix Audit Regime"
