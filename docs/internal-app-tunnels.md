@@ -19,7 +19,7 @@ individual commands below.
 |---------|-------------|-------------------------|
 | Plex | `https://<fqdn>/web/` (Plex's own SSO) | direct, no admin tunnel |
 | Seerr (user requests) | `https://<fqdn>/seerr/` (path) or `https://seerr-<user>.<fqdn>/` (subdomain) | n/a — users self-auth |
-| qflix-dash (public board) | `https://<fqdn>/` (root redirect) | `https://<fqdn>/board/private` (htpasswd) |
+| qflix-dash (public board) | `https://<fqdn>/` (root redirect) | none (the old `/board/private` page is gone) |
 | Tautulli (read-only stats) | `https://<fqdn>/tautulli/` | n/a |
 | Listmonk (campaign archive) | `https://<fqdn>/listmonk/campaign/<uuid>` | tunnel: `localhost:42014` |
 | Kuma (public status page) | `https://uptimekuma-<fqdn>/status/public` | `localhost:42005` |
