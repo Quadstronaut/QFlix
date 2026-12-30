@@ -1,0 +1,14 @@
+[Unit]
+Description=Manitoba maint - page fixer, every minute (QFLX-139)
+
+[Timer]
+# A job has to start within 2 minutes of a page. AccuracySec: the default of one
+# minute would let systemd slide each run.
+OnCalendar=minutely UTC
+AccuracySec=5s
+# Nothing to catch up on: a cycle takes all pages that are waiting.
+Persistent=false
+Unit=manitoba-maint-page-fixer.service
+
+[Install]
+WantedBy=timers.target
