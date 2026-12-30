@@ -18,7 +18,7 @@ Each task is one agent run: under 10 files, one check command. Tasks with no `ne
   - tier: standard
   - type: code
 
-- [ ] **T2** Mask in the log reader, hold back in the collector, ship the new file
+- [x] **T2** Mask in the log reader, hold back in the collector, ship the new file
   - covers: FR-LOG-03, FR-LOG-04
   - files: `scripts/mcp/logs.py`, `scripts/maint/qflix-vlogs-ingest.py`, `scripts/configure/240-maintenance-install.sh`, `scripts/configure/80-vlogs-install.sh`, `tests/unit/test_mcp_logs.py`, `tests/unit/test_qflix_vlogs_ingest.py`, `tests/unit/test_vlogs_ingester_deps_staged.py`
   - check: `python -m pytest tests/unit/test_mcp_logs.py tests/unit/test_log_zones.py tests/unit/test_qflix_vlogs_ingest.py tests/unit/test_vlogs_ingester_deps_staged.py -q`
