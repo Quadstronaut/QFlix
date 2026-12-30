@@ -18,7 +18,7 @@ Each task is one agent run: under 10 files, one check command. Tasks with no `ne
   - tier: standard
   - type: code
 
-- [ ] **T2** Kuma heal sees a stuck statistics row
+- [x] **T2** Kuma heal sees a stuck statistics row
   - covers: FR-APP-03, FR-MON-02
   - files: `scripts/maint/lib/pusher.py`, `scripts/maint/lib/kuma.py`, `scripts/maint/lib/cli.py`, `tests/unit/test_pusher_kuma_self_heal.py`, `tests/unit/test_canary.py`
   - check: `python -m pytest tests/unit/test_pusher_kuma_self_heal.py tests/unit/test_canary.py -q`
