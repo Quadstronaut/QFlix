@@ -294,6 +294,31 @@ def _ensure_autoheal_webhook(api) -> None:
     print(f"  [add]{_AUTOHEAL_WEBHOOK_NAME} → {url} (id={res.get('id')})")
 
 
+# QFLX-139 (FR-PAGE-01): Kuma's own DOWN messages do not go through notify(), so
+# the channel itself says that Claude answers them.
+CLAUDE_LINE = "Claude answers DOWN alerts in this channel."
+
+
+def _ensure_claude_line(api, discord_id) -> bool:
+    """Put CLAUDE_LINE into the prefix message of the Discord channel, after
+    any text that is there. True when the channel carries it."""
+    try:
+        current = str(api.get_notification(discord_id).get("discordPrefixMessage") or "")
+        if CLAUDE_LINE in current:
+            print("  [skip]channel line (already set)")
+            return True
+        wanted = current.rstrip() + "\n" + CLAUDE_LINE if current.strip() else CLAUDE_LINE
+        # applyExisting=False: a stored True would be saved again and attach this
+        # channel to EVERY monitor (QFLX-123).
+        api.edit_notification(discord_id, discordPrefixMessage=wanted, applyExisting=False)
+    except Exception as exc:
+        # The class only: the error text of a notification can hold its webhook.
+        print(f"  [FAIL]channel line: {type(exc).__name__}")
+        return False
+    print("  [edit]channel line set")
+    return True
+
+
 def _channel_roles(notifications) -> tuple:
     """(discord_id, autoheal_id) by channel NAME, either None if absent.
 
@@ -882,6 +907,7 @@ def main() -> int:
         return 1
     print(f"  channels: Discord id={discord_id} on {len(paging)} member-facing "
           f"monitor(s); auto-heal id={autoheal_id} on all")
+    line_ok = _ensure_claude_line(api, discord_id)
     attached = _ensure_notifications_attached(api, paging, discord_id, autoheal_id,
                                               skip_names=external)
     print(f"notification sets repaired: {attached}")
@@ -917,6 +943,8 @@ def main() -> int:
 
     api.disconnect()
     if token_failure:
+        return 1
+    if not line_ok:
         return 1
     return 0 if failed == 0 else 1
 
