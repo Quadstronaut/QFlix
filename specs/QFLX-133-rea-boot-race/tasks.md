@@ -10,7 +10,7 @@ body_sha: a75fe61e77d360d35225dcd2e668d9267719708cb01332485313cd23a6775ad4
 
 Each task is one agent run: under 10 files, one check command. Tasks with no `needs` between them run in parallel.
 
-- [ ] **T1** Tracked watchdog library with tests, run by CI
+- [x] **T1** Tracked watchdog library with tests, run by CI
   - covers: FR-WS-03
   - files: `scripts/local/tunnel-lib.ps1`, `tests/local-llm/test-tunnel-lib.ps1`, `.github/workflows/tests.yml`
   - check: `pwsh -NoProfile -File tests/local-llm/test-tunnel-lib.ps1 && powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/local-llm/test-tunnel-lib.ps1 && python -m pytest tests/unit/audit/test_c10_test_in_ci.py -q`
