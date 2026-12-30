@@ -1,7 +1,9 @@
 ---
 spec: QFLX-137-mask-member-identity-logs
 phase: design
-status: draft
+status: approved
+approved: 2026-12-29
+body_sha: 961cfeeec2fcaac925374e5cee03ef7f50ec69c9331c348409de9fe554b22c13
 ---
 # Mask member identity in collected logs: design
 

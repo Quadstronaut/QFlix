@@ -1,8 +1,10 @@
 ---
 spec: QFLX-137-mask-member-identity-logs
 phase: bugfix
-status: draft
-baseline: SPECIFICATION.md@16933802
+status: approved
+baseline: REQUIREMENTS.md@7616cff2
+approved: 2026-12-29
+body_sha: 532d01b2213810e65585bf5b0bbd70ae14eaf10f690a78b42ee66ba83959b854
 ---
 # Mask member identity in collected logs: bugfix
 

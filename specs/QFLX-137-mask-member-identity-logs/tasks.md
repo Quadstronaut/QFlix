@@ -1,8 +1,10 @@
 ---
 spec: QFLX-137-mask-member-identity-logs
 phase: tasks
-status: draft
+status: approved
 variant: quick
+approved: 2026-12-29
+body_sha: 7bf64dfd712f4e31582018bc7dc5e9cb88ba5209e6a350d56dd38737d67b73ce
 ---
 # Mask member identity in collected logs: tasks
 
@@ -34,7 +36,7 @@ Each task is one agent run: under 10 files, one check command. Tasks with no `ne
 
 - [ ] **T4** Fold the changed requirements into the baseline; full proof
   - covers: FR-LOG-03, FR-LOG-04
-  - files: `SPECIFICATION.md`
+  - files: `REQUIREMENTS.md`
   - check: `bash tests/run.sh -q`
   - needs: T2, T3
   - tier: standard
