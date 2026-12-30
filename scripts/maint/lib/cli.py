@@ -582,6 +582,16 @@ def _run_canary_script(script_path, timeout_s: float):
             f"STAGE=canary-timeout msg=no-result-after-{int(timeout_s)}s-killed")
 
 
+def _note_canary_answer(resp) -> None:
+    """QFLX-138: a push rejected by a stuck daily statistics row signals the
+    pusher, which alone restarts Kuma."""
+    text = getattr(resp, "text", None)
+    if (resp.status_code != 200 and isinstance(text, str)
+            and "constraint failed: stat_daily" in text):
+        from lib import kuma  # noqa: PLC0415 (lazy, like the other kuma uses)
+        kuma.mark_stats_wedge()
+
+
 def _cmd_canary_push(args: argparse.Namespace, manifest) -> int:
     """`manitoba-maint canary push <name>` — run canary script and push to Kuma.
 
@@ -612,9 +622,10 @@ def _cmd_canary_push(args: argparse.Namespace, manifest) -> int:
         if token:
             kuma_url = os.environ.get("MANITOBA_KUMA_URL", "http://127.0.0.1:42005")
             try:
-                requests.get(f"{kuma_url}/api/push/{token}",
-                             params={"status": "up", "msg": f"[SUPPRESSED] {sup_reason}"},
-                             timeout=5)
+                _note_canary_answer(requests.get(
+                    f"{kuma_url}/api/push/{token}",
+                    params={"status": "up", "msg": f"[SUPPRESSED] {sup_reason}"},
+                    timeout=5))
             except Exception as exc:
                 print(f"warn: suppressed-push failed for canary '{args.name}': {exc}", file=sys.stderr)
         return 0
@@ -635,9 +646,10 @@ def _cmd_canary_push(args: argparse.Namespace, manifest) -> int:
         if token:
             kuma_url = os.environ.get("MANITOBA_KUMA_URL", "http://127.0.0.1:42005")
             try:
-                requests.get(f"{kuma_url}/api/push/{token}",
-                             params={"status": "up", "msg": "[maint-window: upgrades in progress]"},
-                             timeout=5)
+                _note_canary_answer(requests.get(
+                    f"{kuma_url}/api/push/{token}",
+                    params={"status": "up", "msg": "[maint-window: upgrades in progress]"},
+                    timeout=5))
             except Exception as exc:
                 print(f"warn: maint-window push failed for canary '{args.name}': {exc}", file=sys.stderr)
         return 0
@@ -705,6 +717,7 @@ def _cmd_canary_push(args: argparse.Namespace, manifest) -> int:
 
     try:
         resp = requests.get(push_url, params=params, timeout=5)
+        _note_canary_answer(resp)
         if resp.status_code != 200:
             print(
                 f"warn: Kuma push returned HTTP {resp.status_code} for canary '{args.name}'",
