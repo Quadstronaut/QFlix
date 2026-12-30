@@ -42,7 +42,7 @@ Each task is one agent run: under 10 files, one check command. Tasks with no `ne
   - tier: standard
   - type: docs
 
-- [ ] **T5** Random failures found in the full proof: no `printf | grep -q` under pipefail, no overlapping patches in threads
+- [x] **T5** Random failures found in the full proof: no `printf | grep -q` under pipefail, no overlapping patches in threads
   - covers: FR-HEAL-01
   - files: `scripts/lib/cron.sh`, `scripts/canaries/cron-liveness.sh`, `scripts/canaries/deploy-drift.sh`, `scripts/configure/91-nginx-root-to-dash.sh`, `scripts/configure/92-sabnzbd-vhost.sh`, `scripts/configure/308-native-sabnzbd-install.sh`, `scripts/configure/309-native-tautulli-install.sh`, `scripts/configure/312-native-postgres-install.sh`, `tests/unit/test_recovery.py`
   - check: `python -m pytest tests/unit/test_recovery.py tests/unit/test_sabnzbd_vhost.py tests/unit/test_native_tautulli_install.py -q`
