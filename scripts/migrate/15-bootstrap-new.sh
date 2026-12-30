@@ -56,6 +56,8 @@ IDENTITY_SECRETS=(
   entitlement.key entitlement.url
   tmdb.read_token tmdb.api_key
   uptimekuma.key htpasswd.password shared-admin.password
+  # own password files (QFLX-126); one that does not exist is skipped below
+  qbittorrent.password uptimekuma.password sabnzbd.password listmonk.admin_password
 )
 GH_REPO="Quadstronaut/QFlix"
 secret_exists github.repo && GH_REPO="$(secret_read github.repo)"
