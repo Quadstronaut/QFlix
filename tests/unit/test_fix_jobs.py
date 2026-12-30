@@ -51,7 +51,7 @@ def _db(tmp_path, beats):
         con.execute("INSERT OR REPLACE INTO monitor VALUES (?,?,1)", (i, name))
     for hid, name, status, important in beats:
         con.execute("INSERT INTO heartbeat VALUES (?,?,?,?,?)",
-                    (hid, names.index(name) + 1, status, important, "down: a@b.com"))
+                    (hid, names.index(name) + 1, status, important, "down: a@example.com"))
     con.commit()
     con.close()
     return path
@@ -73,7 +73,7 @@ def test_first_run_ignores_old_edges_then_new_edge_opens_one_job(tmp_path):
     job, _ = fix_jobs.collect(now=NOW, db_path=db)
     assert job["monitors"] == ["Plex"]
     assert len(job["pages"]) == 1
-    assert "a@b.com" not in job["pages"][0]["msg"]
+    assert "a@example.com" not in job["pages"][0]["msg"]
 
 
 def test_both_sources_land_in_the_same_job(tmp_path):
