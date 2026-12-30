@@ -375,7 +375,19 @@ The numbered requirements, and nothing else. A job that needs requirements or ta
 - Acceptance:
   - THE SYSTEM SHALL read the logs with local models every Monday from 12:00 workstation time and retry hourly until it has a verdict or midnight comes.
   - WHEN fewer than two models agree on a finding THE SYSTEM SHALL record it and SHALL NOT report it as a fault.
+  - WHILE the PC has been up for less than 15 minutes THE SYSTEM SHALL keep waiting for the tunnel and SHALL NOT record or page `tunnel_timeout`.
+  - WHEN the PC has been up for 15 minutes or more, or its uptime cannot be read, THE SYSTEM SHALL wait 120 s for the tunnel.
   - FR-AUD-04 watches this job from the box.
+
+### FR-WS-03 Workstation tunnel watchdog (added)
+
+- Satisfied by: `scripts/local/tunnel-lib.ps1`, `tests/local-llm/test-tunnel-lib.ps1`
+- Story: As the operator, I want the tunnel repaired soon after a boot, so that nothing on my PC pages because it was not up yet.
+- Acceptance:
+  - WHILE the tunnel watchdog has run for less than 10 minutes THE SYSTEM SHALL check the tunnel every 30 s, and after that every 300 s.
+  - WHEN a check finds the tunnel down and its ssh process is older than 45 s, or has ended, THE SYSTEM SHALL restart it.
+  - THE SYSTEM SHALL give up a connection attempt after 15 s.
+  - THE SYSTEM SHALL keep the error output of ssh in a local log of at most 1 MB, with the time of each start.
 
 ### FR-PHONE-01 QFlix Admin app (added)
 
