@@ -2310,6 +2310,21 @@ function Wait-ForTunnel {
     return $false
 }
 
+# QFLX-133: a catch-up run right after a boot starts before the tunnel is up.
+# Keep waiting until the PC has been up 15 minutes; never less than 120 s.
+function Get-TunnelWaitSec {
+    param([Nullable[double]]$UptimeSec)
+    if ($null -eq $UptimeSec -or $UptimeSec -lt 0) { return $Script:TunnelWaitSec }
+    return [int][Math]::Max($Script:TunnelWaitSec, [Math]::Ceiling(900 - $UptimeSec))
+}
+
+function Get-UptimeSec {
+    try {
+        $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+        return ((Get-Date) - $os.LastBootUpTime).TotalSeconds
+    } catch { return $null }
+}
+
 function Test-OllamaHealth {
     try {
         Invoke-RestMethod -Uri "$Script:OllamaBase/api/tags" -TimeoutSec 5 -ErrorAction Stop | Out-Null
@@ -3014,10 +3029,11 @@ function Invoke-Main {
 
         # Phase 0b: tunnel readiness
         if (-not $Once) {
-            if (-not (Wait-ForTunnel)) {
+            $waitSec = Get-TunnelWaitSec -UptimeSec (Get-UptimeSec)
+            if (-not (Wait-ForTunnel -MaxSec $waitSec)) {
                 Send-DeadmanAlert -Reason 'tunnel_timeout' -Webhook $webhook -OpId $opId `
                     -Title '[WARN] QFlix REA - SSH tunnel never came up' `
-                    -Description "The reverse SSH tunnel to the seedbox did not open port $($Script:TunnelProbePort) within $($Script:TunnelWaitSec)s. Audit skipped.`n`nNext check: next hourly retry (Mondays until midnight), else next Monday 12:00. Manual fix: verify the tunnel service is running and SSH connectivity to the seedbox."
+                    -Description "The reverse SSH tunnel to the seedbox did not open port $($Script:TunnelProbePort) within $($waitSec)s. Audit skipped.`n`nNext check: next hourly retry (Mondays until midnight), else next Monday 12:00. Manual fix: verify the tunnel service is running and SSH connectivity to the seedbox."
                 return 0
             }
         }
