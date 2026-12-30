@@ -3,8 +3,8 @@ spec: QFLX-139-pages-start-claude
 phase: tasks
 status: approved
 variant: quick
-approved: 2026-12-29
-body_sha: 2f3deb417594cc706a47299f14db1b506ce2475bb8fa986c48304f0449adb945
+approved: 2026-12-30
+body_sha: 17a7bfad32b856a495a7621feb70398a2a63247b7c5bfb45be6c0cf4c6d39ec4
 ---
 # Alerts that page also start Claude: tasks
 
@@ -34,9 +34,9 @@ Each task is one agent run: under 10 files, one check command. Tasks with no `ne
   - tier: hard
   - type: code
 
-- [ ] **T4** Timer, monitor, installer and the line on Kuma's channel
+- [x] **T4** Timer, monitor, installer and the line on Kuma's channel
   - covers: FR-FIX-04, FR-FIX-05, FR-PAGE-01
-  - files: `scripts/maint/systemd/manitoba-maint-page-fixer.*`, `scripts/configure/350-claude-fixer-install.sh`, `scripts/configure/240-maintenance-install.sh`, `scripts/maint/lib/kuma.py`, `scripts/maint/bootstrap-kuma-monitors.py`, `manifest/jobs.yaml`, `versions.env`, `tests/unit/test_fixer_wiring.py`
+  - files: `scripts/maint/systemd/manitoba-maint-page-fixer.*`, `scripts/configure/350-claude-fixer-install.sh`, `scripts/configure/240-maintenance-install.sh`, `scripts/maint/lib/kuma.py`, `scripts/maint/bootstrap-kuma-monitors.py`, `manifest/jobs.yaml`, `versions.env`, `tests/unit/test_fixer_wiring.py`, `tests/unit/test_kuma.py`
   - check: `python -m pytest tests/unit -q -k "wiring or bootstrap or kuma or audit or installer"`
   - needs: T3
   - tier: standard
@@ -44,7 +44,7 @@ Each task is one agent run: under 10 files, one check command. Tasks with no `ne
 
 - [ ] **T5** Fold the requirements into the baseline; docs; full proof
   - covers: FR-FIX-01, FR-FIX-02, FR-FIX-03, FR-FIX-04, FR-FIX-05, FR-PAGE-01
-  - files: `REQUIREMENTS.md`, `SPECIFICATION.md`, `README.md`, `inventory.md`
+  - files: `REQUIREMENTS.md`, `SPECIFICATION.md`, `README.md`, `inventory.md`, `scripts/data/qflix-faq.html`
   - check: `bash tests/run.sh -q`
   - needs: T4
   - tier: standard

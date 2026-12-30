@@ -1,0 +1,27 @@
+[Unit]
+Description=Manitoba maint - page fixer: answers a new page with Claude (QFLX-139)
+After=network-online.target
+
+[Service]
+# One cycle of scripts/maint/page-fixer.py. oneshot, so the timer never starts a
+# second one while a job runs.
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/scripts/maint/page-fixer.py
+Environment=PYTHONUNBUFFERED=1
+# systemd --user has no ~/bin in PATH; the repairs of fixer_tools.py need it.
+Environment=PATH=%h/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# The binary is pinned (versions.env, 350-claude-fixer-install.sh).
+Environment=DISABLE_UPDATES=1
+# Above `job_minutes` (25) of the manifest `fixer:` block, plus stop and posts.
+TimeoutStartSec=2100
+# On a stop or a timeout only page-fixer gets SIGINT; it stops Claude itself
+# (up to 60 s), and then systemd kills what is left. A job that was cut off is
+# closed as "operator needed" by the next cycle.
+KillSignal=SIGINT
+KillMode=mixed
+TimeoutStopSec=90
+# A shared box. When Claude is killed for memory, page-fixer lives on and posts.
+MemoryMax=1500M
+OOMPolicy=continue
+StandardOutput=journal
+StandardError=journal

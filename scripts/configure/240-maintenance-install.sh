@@ -73,6 +73,22 @@ log_info "syncing code + manifest to ~/scripts/maint/ and ~/.opt/maint/"
 # self-owned logfile is the only reliable audit trail of an autonomous restart.
 sshm 'mkdir -p ~/scripts/maint/lib ~/scripts/maint/systemd ~/scripts/ops ~/.opt/maint ~/.opt/maint/window-log ~/.opt/maint/dash-asset-integrity/events ~/.opt/heartbeat ~/.opt/_maint_stage ~/bin'
 
+# QFLX-139: the page fixer's off switch. The FIRST deploy starts with it SET; the
+# operator removes it after a test page. Made before any code lands below, because
+# a page through the new notify.py would create the directory without it. A later
+# deploy finds the directory and leaves the switch as it is.
+sshm 'bash -s' <<'FIXEROFF'
+set -euo pipefail
+d="$HOME/.opt/maint/page-fixer"
+if [ ! -d "$d" ]; then
+  mkdir -p "$d.new"
+  chmod 700 "$d.new"
+  touch "$d.new/off"
+  mv -T "$d.new" "$d"
+  echo "[+] page fixer: first deploy, off switch SET ($d/off)"
+fi
+FIXEROFF
+
 # Sync via tar to keep this single-roundtrip. --no-owner because the seedbox
 # uses different uid/gid than the local workstation.
 ( cd "$REPO_ROOT" && tar -cf - \
@@ -116,6 +132,14 @@ sshm 'mkdir -p ~/scripts/maint/lib ~/scripts/maint/systemd ~/scripts/ops ~/.opt/
     scripts/maint/lib/runtime_parity.py \
     scripts/maint/lib/dormant_stop.py \
     scripts/maint/lib/deploy_parity.py \
+    scripts/maint/lib/fix_jobs.py \
+    scripts/maint/page-fixer.py \
+    scripts/maint/fixer_tools.py \
+    scripts/mcp/dispatch.py \
+    scripts/mcp/arr_library_peek.py \
+    scripts/mcp/arr_disk_usage.py \
+    scripts/maint/systemd/manitoba-maint-page-fixer.service \
+    scripts/maint/systemd/manitoba-maint-page-fixer.timer \
     scripts/maint/prune-app-backups.sh \
     scripts/maint/timer-utc-pin.sh \
     scripts/maint/qflix-collect.py \
@@ -516,6 +540,18 @@ chmod 755 ~/scripts/mcp/logs.py ~/scripts/mcp/collect.py ~/scripts/mcp/missing.p
           ~/scripts/mcp/lib/arr_client.py \
           ~/scripts/mcp/lib/maint_state.py ~/scripts/mcp/lib/qbit_client.py \
           ~/scripts/mcp/lib/sab_client.py ~/scripts/mcp/log_privacy.py
+# QFLX-139: the page fixer. Both programs must be executable and real files:
+# Claude Code runs page-fixer.py as its shell, and its allow rule names
+# fixer_tools.py by this path. fixer_tools.py loads mcp/dispatch.py for most of
+# its actions (only provision-admin-key.sh shipped that one before). No API key
+# and no claude binary are needed here: 350-claude-fixer-install.sh brings those.
+cp -f "$STG"/scripts/maint/page-fixer.py ~/scripts/maint/page-fixer.py
+cp -f "$STG"/scripts/maint/fixer_tools.py ~/scripts/maint/fixer_tools.py
+cp -f "$STG"/scripts/mcp/dispatch.py ~/scripts/mcp/dispatch.py
+cp -f "$STG"/scripts/mcp/arr_library_peek.py ~/scripts/mcp/arr_library_peek.py
+cp -f "$STG"/scripts/mcp/arr_disk_usage.py ~/scripts/mcp/arr_disk_usage.py
+chmod 755 ~/scripts/maint/page-fixer.py ~/scripts/maint/fixer_tools.py ~/scripts/mcp/dispatch.py \
+          ~/scripts/mcp/arr_library_peek.py ~/scripts/mcp/arr_disk_usage.py
 # QFLX-63: nightly Plex/Seerr -> Listmonk subscriber reconcile, run from cron
 # (Step 8b writes the line). Shipped here, not by 43-listmonk-install.sh: 43
 # rewrites config.toml and restarts listmonk, so it is not something a routine
@@ -951,6 +987,8 @@ for unit in \
     manitoba-maint-canary-deploy-drift.timer \
     qflix-collect.service \
     qflix-collect.timer \
+    manitoba-maint-page-fixer.service \
+    manitoba-maint-page-fixer.timer \
     manitoba-maint-boot-listeners.service; do
   # If the user unit is a symlink pointing back at the source, `cp -f` fails
   # with "are the same file" — the source already IS the live unit. Drop the
@@ -1315,6 +1353,9 @@ systemctl --user enable --now qflix-collect.timer
 # lib/kuma.py with a 1h heartbeat override — the 24h standalone default would
 # let a 15-minute job be dead for a full day while its monitor sat green.
 systemctl --user enable --now manitoba-maint-entitlement.timer
+# Page fixer (QFLX-139) - every minute. While its off switch is set it only drops
+# new pages and pushes its own "QFlix Page Fixer" heartbeat.
+systemctl --user enable --now manitoba-maint-page-fixer.timer
 # Boot-time listener snapshot — pulled in by default.target, runs once per boot
 # to log TCP-listener occupancy (identifies a port squatter after a reboot; see
 # memory qbit-webui-boot-bind-race). Plain `enable` (NOT --now): it's a ~3min
@@ -1549,6 +1590,21 @@ for c in 'listmonk-sync[.]py' 'arr-housekeeping[.]py --unstick'; do
     gate "cron-${c%%[[]*}" fail "no active crontab line matches '$c' (held by a 312 swap?)"
   fi
 done
+
+# Smoke 17 (QFLX-139): the page fixer is scheduled and has its heartbeat token.
+# Neither the API key nor the claude binary is part of this gate.
+PFT=$(remote_count "systemctl --user list-timers manitoba-maint-page-fixer.timer --no-pager 2>/dev/null | grep -c manitoba-maint-page-fixer.timer")
+if [ "${PFT:-0}" -ge 1 ]; then
+  gate "page-fixer-timer-scheduled" pass
+else
+  gate "page-fixer-timer-scheduled" fail "manitoba-maint-page-fixer.timer not in systemctl list-timers"
+fi
+PFK=$(remote_count "python3 -c \"import json;d=json.load(open('\$HOME/secrets/kuma-push-tokens.json'));print(1 if d.get('qflix-page-fixer') else 0)\" 2>/dev/null")
+if [ "${PFK:-0}" -ge 1 ]; then
+  gate "page-fixer-token" pass "push token present on box"
+else
+  gate "page-fixer-token" fail "NO push token - the fixer's monitor would sit DOWN"
+fi
 
 echo
 TOTAL=$((PASS + FAIL))

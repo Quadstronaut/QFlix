@@ -269,6 +269,10 @@ STANDALONE_SELF_PUSH_MONITORS = {
     # the repo declares the intent, the monitor genuinely does not exist yet,
     # and deploying (Phase 5) is what closes it. See docs/audit-regime.md.
     "QFlix Audit Regime": "qflix-audit",
+    # QFLX-139: the page fixer's own dead-man (FR-FIX-05). page-fixer.py pushes
+    # it every cycle, also while Claude works. Not member-facing and not in
+    # `paging:`, so it never opens a job about itself.
+    "QFlix Page Fixer": "qflix-page-fixer",
 }
 
 # Heartbeat window, in seconds, for any self-pusher whose cadence is NOT daily.
@@ -300,6 +304,10 @@ STANDALONE_SELF_PUSH_HEARTBEATS = {
     # QFLX-81: every 6h (02/08/14/20:15 UTC). 6.5h = the 'every-6h' window the
     # canaries use: one late run tolerated, a missed run pages.
     "QFlix Audit Live": 23400,
+    # QFLX-139: every minute. FR-FIX-05 wants DOWN after 10 minutes of silence,
+    # and a push monitor is DOWN only after its window plus 2 retries of 60s
+    # (bootstrap PUSH_MAXRETRIES, QFLX-104): 480 + 120 = 600.
+    "QFlix Page Fixer": 480,
 }
 
 
