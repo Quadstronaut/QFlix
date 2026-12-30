@@ -26,7 +26,9 @@ secret named below is a file under `secrets/` (workstation) and/or `~/secrets/`
 | File | Consumers | Absent or empty means |
 |---|---|---|
 | `qbittorrent.password` | `canaries/qbit-stall.sh`, `canaries/hardlink-integrity.sh` | they log in to qBit with `htpasswd.password` |
-| `uptimekuma.password` | `maint/bootstrap-kuma-monitors.py`, `configure/72-mcp-workstation-kuma-monitor.py`, `maint/audit-kuma-state.py` (via `maint/lib/kuma_auth.py`) | order stays `htpasswd.password`, then `shared-admin.password` |
+| `uptimekuma.password` | `maint/bootstrap-kuma-monitors.py`, `configure/72-mcp-workstation-kuma-monitor.py`, `maint/audit-kuma-state.py` (via `maint/lib/kuma_auth.py`), `migrate/kuma_channels.py`, `ops/tautulli-gate-watch.sh` | order stays `htpasswd.password`, then `shared-admin.password` |
+| `sabnzbd.password` | `configure/90-sabnzbd-usenet-install.sh` | a new install gets `htpasswd.password` |
+| `listmonk.admin_password` | `configure/43-listmonk-install.sh` | a new install gets `htpasswd.password` |
 
 Creating a split file changes nothing until the matching service really has
 that password. Set the service first, then create the file.
@@ -57,21 +59,35 @@ The canary has no password of its own: it uses `qbittorrent.password`, else
    lists monitors without a login error.
 4. Rollback: restore the old password in Kuma; delete or restore the file.
 
-### Shared password (`htpasswd.password`)
-Highest blast radius: outer web login, Listmonk admin, SABnzbd install,
-`arr-audit`, `arr-housekeeping`, `functional-audit`, `smoke/arr-audit-fixes`,
-`ops/tautulli-gate-watch.sh`, `configure/43-listmonk-install.sh`,
-`configure/90-sabnzbd-usenet-install.sh`, `migrate/kuma_channels.py`, and the
-three fallbacks above.
-1. Do the qBit and Kuma split first (so they no longer depend on it).
-2. Change it in the Ultra.cc panel (outer htpasswd), then in Listmonk admin.
+### Web server password (`htpasswd.password`)
+Since 2026-12-30 it guards only `/webdav` and is the fallback for a service
+with no password file of its own. The Ultra.cc panel is not needed.
+1. Make sure the own files exist (`qbittorrent.password`,
+   `uptimekuma.password`, `sabnzbd.password`, `listmonk.admin_password`), so
+   nothing falls back to the value you change.
+2. On the box, build the line with `htpasswd -niB quadstronaut` and give the
+   password on standard input. Do not use `app-password www -p`: it puts the
+   password in the process list of a shared server. Replace `~/www/.htpasswd`
+   with the line and keep the file mode.
 3. Write `~/secrets/htpasswd.password` and workstation `secrets/htpasswd.password`.
-4. Verify: `arr-audit` runs, Listmonk admin login works, SABnzbd login works.
-5. Rollback: panel + Listmonk back to the old value, restore both files.
+4. Verify: `/webdav/` answers 401 for the old password and 403 for the new one
+   (login accepted, listing not allowed).
+5. Rollback: put the old `.htpasswd` line and both files back.
+
+### Listmonk admin password (`listmonk.admin_password`)
+1. Change it in the Listmonk admin UI (tunnel to port 42014).
+2. Write `~/secrets/listmonk.admin_password` and the workstation copy.
+3. Verify: the admin login works. The sync jobs use an API token, not this
+   password.
+
+### Web logins of Sonarr, Sonarr2, Radarr, Radarr2 and Prowlarr
+Each app holds its own copy (Settings, General, Security). They still had the
+old shared password on 2026-12-30. No script logs in with it; scripts use the
+API keys.
 
 ### SABnzbd (`sabnzbd.key`, web password)
-1. Rotate the API key in SABnzbd (Config, General); web password from the
-   shared password.
+1. Rotate the API key in SABnzbd (Config, General); web password in
+   Config, General, then in `sabnzbd.password`.
 2. Write `~/secrets/sabnzbd.key` (box) and workstation copy.
 3. Verify: `canaries/sab-stall.sh` and the SAB download clients in
    Sonarr/Radarr test green (each *arr stores its own copy of the key).

@@ -2,7 +2,7 @@
 # Phase 19 — Listmonk 6.1.0 install. Idempotent.
 #  - DB create on existing Postgres 17.9 (127.0.0.1:42009)
 #  - binary into ~/.apps/listmonk/bin/
-#  - config.toml with admin user/pass (admin reuses secrets/htpasswd.password)
+#  - config.toml with admin user/pass (secrets/listmonk.admin_password, else htpasswd.password)
 #  - --install --idempotent --yes (schema bootstrap)
 #  - user-systemd service + heartbeat cron
 #  - nginx /listmonk/ fragment
@@ -33,12 +33,19 @@ claim_port listmonk.port
 PORT=$(secret_read listmonk.port)
 log_info "listmonk port = $PORT"
 
-# ── Step 2: admin user/pw (reuse htpasswd.password) ─────────────────────────
+# ── Step 2: admin user/pw (own file first, else the shared password) ────────
 secret_exists listmonk.admin_user || secret_write listmonk.admin_user "quadstronaut"
-[ -f secrets/htpasswd.password ] || die "missing secrets/htpasswd.password"
 [ -f secrets/listmonk.smtp_password ] || die "missing secrets/listmonk.smtp_password"
 ADMIN_USER=$(secret_read listmonk.admin_user)
-ADMIN_PASS=$(secret_read htpasswd.password)
+# The web server password changed on 2026-12-30, Listmonk's did not (QFLX-126).
+# BEGIN password-choice
+if [ -s secrets/listmonk.admin_password ]; then
+  ADMIN_PASS=$(secret_read listmonk.admin_password)
+else
+  [ -f secrets/htpasswd.password ] || die "missing secrets/htpasswd.password"
+  ADMIN_PASS=$(secret_read htpasswd.password)
+fi
+# END password-choice
 SMTP_PASS=$(secret_read listmonk.smtp_password)
 
 # ── Step 3: decode postgres password ────────────────────────────────────────
