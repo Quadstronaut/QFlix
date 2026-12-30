@@ -184,6 +184,31 @@ Test-Case 'Test-OllamaHealth returns false when unreachable' {
     } finally { $Script:OllamaBase = $prev }
 }
 
+# --- QFLX-133: a catch-up run after a boot waits longer for the tunnel ---
+Test-Case 'Get-TunnelWaitSec stretches the wait until the PC has been up 15 minutes' {
+    Assert-Equal 900 (Get-TunnelWaitSec -UptimeSec 0)   'up 0 s waits 900 s'
+    Assert-Equal 800 (Get-TunnelWaitSec -UptimeSec 100) 'up 100 s waits 800 s'
+    Assert-Equal 120 (Get-TunnelWaitSec -UptimeSec 899) 'up 899 s still waits at least 120 s'
+    Assert-Equal 120 (Get-TunnelWaitSec -UptimeSec 900) 'up 900 s waits 120 s'
+}
+
+Test-Case 'Get-TunnelWaitSec keeps 120 s when the uptime is unusable' {
+    Assert-Equal 120 (Get-TunnelWaitSec -UptimeSec $null) 'unreadable uptime'
+    Assert-Equal 120 (Get-TunnelWaitSec -UptimeSec -5)    'negative uptime'
+}
+
+Test-Case 'Get-UptimeSec gives null when the boot time cannot be read' {
+    function Get-CimInstance { throw 'no CIM' }
+    Assert-True ($null -eq (Get-UptimeSec)) 'error gives null'
+}
+
+Test-Case 'Invoke-Main passes the uptime-based wait to Wait-ForTunnel' {
+    $src = (Get-Command Invoke-Main).Definition
+    Assert-True ($src.Contains('Get-TunnelWaitSec -UptimeSec (Get-UptimeSec)')) 'wait derived from uptime'
+    Assert-True ($src.Contains('Wait-ForTunnel -MaxSec $waitSec')) 'wait passed on'
+    Assert-True ($src.Contains('within $($waitSec)s')) 'page text reports the real wait'
+}
+
 # --- Task 6: remote heredoc ---
 Test-Case 'Get-RemoteHeredoc returns bash with all 7 section markers' {
     $h = Get-RemoteHeredoc
