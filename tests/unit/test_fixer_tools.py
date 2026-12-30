@@ -46,6 +46,8 @@ ft = _load()
 
 from lib import lifecycle, recovery, runtime_parity, suppression  # noqa: E402
 
+REAL_RECOVERY_RUN = recovery.run
+
 
 @pytest.fixture
 def box(monkeypatch):
@@ -376,14 +378,38 @@ def test_restart_and_recover_do_it(box):
 
 
 @pytest.mark.parametrize("event,ok", [
-    ("recovered", True), ("auto_downgraded", True), ("healthy_locally_kuma_down", True),
-    ("failed", False), ("crash_looping", False), ("auto_downgrade_failed", False),
+    ("recovered", True), ("healthy_locally_kuma_down", True),
+    ("failed", False), ("crash_looping", False),
     ("duplicate_recovery_dropped", False), ("unknown_app", False)])
 def test_recover_tells_the_real_result(box, event, ok):
     box.monkeypatch.setattr(recovery, "run", lambda name, *, manifest=None: {
         "app": name, "event": event, "attempts": 3, "final_health": "x", "kuma_status": "y"})
     ans = ft.run(["recover", "seerr"])
     assert ans["ok"] is ok and event in ans["verdict"]
+
+
+def test_recover_never_installs_the_previous_release(box, tmp_path):
+    """The real recovery.run(), with a previous release on record: self-heal
+    would roll back here, Claude's recover ends in "failed"."""
+    m = box.monkeypatch
+    rollback = recovery._attempt_auto_downgrade
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({"apps": {"seerr": {"previous_version": "1.0.0"}}}), encoding="utf-8")
+    m.setattr(recovery, "_STATE_PATH", state)
+    m.setattr(recovery, "run", REAL_RECOVERY_RUN)
+    m.setattr(recovery.time, "sleep", lambda s: None)
+    m.setattr(recovery.notify, "notify", lambda *a, **k: None)
+    m.setattr(recovery.health, "probe", lambda app, **k: SimpleNamespace(ok=False, reason="down", latency_ms=1))
+    m.setattr(recovery.lifecycle, "restart", lambda app, **k: SimpleNamespace(
+        ok=True, reason="", stdout="", stderr=""))
+    downgrades = []
+    m.setattr(recovery.lifecycle, "downgrade", lambda app, version: downgrades.append(version)
+              or SimpleNamespace(ok=True, reason=""))
+    ans = ft.run(["recover", "seerr"])
+    assert not ans["ok"] and "failed" in ans["verdict"] and downgrades == []
+    assert recovery._attempt_auto_downgrade is rollback, "self-heal keeps its rollback"
+    recovery.run("seerr", manifest=ft._dispatch()._load_manifest())
+    assert downgrades == ["1.0.0"], "the test must reach the rollback without the guard"
 
 
 @pytest.mark.parametrize("app", [
@@ -555,8 +581,20 @@ MASKED = [
     "https://tracker.example/announce?passkey=%s",
     "key sk-ant-%s",
     "request by %s@example.com",
+    '{"body": "{\\"apiKey\\":\\"%s\\"}"}',
+    "login?user=x&pwd=%s",
+    "pass=%s",
 ]
-SECRETS = [(line % FAKE, FAKE) for line in MASKED] + [("peer 8.8.8.8 refused", "8.8.8.8")]
+SECRETS = [(line % FAKE, FAKE) for line in MASKED] + [
+    ("peer 8.8.8.8 refused", "8.8.8.8"),
+    ("Connection from 8.8.8.8.", "8.8.8.8"),
+    ("Remote:2606:4700:4700::1111 refused", "2606:4700"),
+    ("[2606:4700:4700::1111]:32400", "2606:4700"),
+    ("peer 2606:4700:4700::1111: refused", "2606:4700"),
+    ("header " + "ab" * 16, "ab" * 16),
+    # The cut of a long line must not leave half an address behind.
+    ("x " * 993 + "some.one.long@example.com", "some.one"),
+]
 
 
 @pytest.mark.parametrize("line,secret", SECRETS)
@@ -570,7 +608,8 @@ def test_secrets_and_addresses_are_masked(box, line, secret):
 
 def test_masking_keeps_what_is_needed_to_diagnose():
     for text in ("connect to 127.0.0.1:42005 refused", "Sonarr 4.0.9.2244 started",
-                 "3 tokens: ok", "10.0.0.5 timed out"):
+                 "3 tokens: ok", "10.0.0.5 timed out", "2026-12-30 20:26:15 bypass on",
+                 "loopback ::1 and fd00::5 and fe80::1", "commit " + "ab" * 20):
         assert ft.redact(text) == text
 
 

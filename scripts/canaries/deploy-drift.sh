@@ -114,7 +114,7 @@ while IFS= read -r f; do
     configure/*)
       # Exact-line match on the basename: grep -x so 80-x.sh never matches
       # 180-x.sh, -F so dots are literal.
-      if ! printf "%s\n" "$SHIPPED" | grep -qxF -- "${rel#configure/}"; then
+      if ! grep -qxF -- "${rel#configure/}" <<<"$SHIPPED"; then
         unshipped=$((unshipped+1)); unshipped_list="$unshipped_list $rel"
         continue
       fi ;;

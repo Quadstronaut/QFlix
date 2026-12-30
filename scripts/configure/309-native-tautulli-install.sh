@@ -680,7 +680,9 @@ do_swap() {
   # Step 3: capture + path audit.
   native_listen_capture "$SLUG" "$port" >/dev/null || die "listen-set capture failed"
   before="$(cat "$SWAPDIR/listen-set.before" 2>/dev/null)"
-  printf '%s\n' "$before" | grep -qx "$BIND_HOST:$port" \
+  # Not "printf | grep -q": grep leaves at the first match, printf can then die of
+  # SIGPIPE, and pipefail turns the match into a failure (seen in QFLX-138).
+  grep -qx "$BIND_HOST:$port" <<<"$before" \
     || die "the container does not listen on $BIND_HOST:$port ($(echo "$before" | tr '\n' ' ')); nothing to reproduce; refusing"
   others=()
   while IFS= read -r a; do

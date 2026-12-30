@@ -15,6 +15,7 @@ THE JOB is <state>/page-fixer/job.json. On top of the keys of lib/fix_jobs:
              cycle means that the job was cut off: only one cycle runs at a time
   finished   Claude ended; the monitors get `settle_minutes` to come UP
   result     {cause, needs_operator, cost_usd}
+  failure    why Claude failed, or null; such a job always ends as operator needed
 "Complete" comes from the monitor state in kuma.db, never from Claude's words,
 and "what was done" from the record of fixer_tools.py.
 
@@ -190,7 +191,8 @@ def _public(text: str) -> str:
     except Exception as exc:                                   # noqa: BLE001
         _log("roster unreadable: %s" % type(exc).__name__)
         return "not shown, because the member list cannot be read"
-    text = _NOT_PUBLIC.sub("<...>", " ".join(text.split()))
+    # Cut first: the patterns get slow on one endless word.
+    text = _NOT_PUBLIC.sub("<...>", " ".join(text[:2000].split()))
     for name in names:
         text = re.sub(r"(?<!\w)%s(?!\w)" % re.escape(name), "<member>", text, flags=re.I)
     return fixer_tools.redact(text)
@@ -311,6 +313,7 @@ def _environment(job: dict, limits, config: Path) -> dict:
         fixer_tools.MONITORS_ENV: json.dumps(job["monitors"]),
         "CLAUDE_CONFIG_DIR": str(config),
         "CLAUDE_CODE_SHELL_PREFIX": "%s --gate" % Path(__file__).resolve(),
+        "CLAUDE_CODE_DISABLE_ATTACHMENTS": "1",        # no "@/path" in the request opens a file
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         "DISABLE_UPDATES": "1",
         "BASH_DEFAULT_TIMEOUT_MS": job_ms,
@@ -325,7 +328,9 @@ def _prompt(job: dict, limits) -> str:
         "tool": TOOL, "minutes": limits.job_minutes, "usd": limits.job_usd,
         "read_only": READ_ONLY_NOTE if read_only & set(job["monitors"]) else "",
         "monitors": json.dumps(job["monitors"]),
-        "pages": "\n".join(json.dumps(p) for p in job["pages"][-MAX_PAGES:])}
+        # A page text comes from outside. As JSON escape its "@" is the same text,
+        # but can not be taken for a file reference ("@/path") of Claude Code.
+        "pages": "\n".join(json.dumps(p) for p in job["pages"][-MAX_PAGES:]).replace("@", "\\u0040")}
 
 
 def _stop(proc: subprocess.Popen) -> None:
@@ -450,7 +455,7 @@ def _run_claude(job: dict) -> Tuple[dict, Optional[str]]:
     # Take in the pages that Claude's own repairs caused, or they open a new job.
     fix_jobs.collect(now=_now())
     job = fix_jobs.load_job() or job
-    job.update(finished=_iso(), result=result)
+    job.update(finished=_iso(), result=result, failure=failure)
     fix_jobs.save_job(job)
     return job, failure
 
@@ -519,6 +524,8 @@ def _work(job: dict) -> str:
         job, failure = _run_claude(job)
         if failure:
             return _operator_needed(job, failure)
+    if job.get("failure"):                 # an earlier cycle ended before it could post this
+        return _operator_needed(job, job["failure"])
     return _verify(job)
 
 
@@ -548,10 +555,10 @@ def cycle() -> Tuple[bool, str]:
     job = _left_over_job()
     if fix_jobs.is_off():
         if job:
-            if fix_jobs.all_up(job["monitors"]):
+            if fix_jobs.all_up(job["monitors"]) and not job.get("failure"):
                 _complete(job)
             else:
-                _operator_needed(job, "the fixer was switched off")
+                _operator_needed(job, job.get("failure") or "the fixer was switched off")
         return fix_jobs.collect(now=_now())[1], "switched off"       # drops the new pages
     job, db_ok = fix_jobs.collect(now=_now())
     return db_ok, _work(job) if job else "no open job"
@@ -561,6 +568,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:1] == ["--gate"]:
         return gate(args[1:])
+    # As an exception a stop reaches _wait(), which ends Claude too. The job stays
+    # open without `finished`, so the next cycle reports it as cut off.
+    signal.signal(signal.SIGTERM, lambda number, frame: sys.exit(128 + number))
     try:
         with _only_one() as alone:
             if not alone:

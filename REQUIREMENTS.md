@@ -33,23 +33,31 @@ The numbered requirements, and nothing else. A job that needs requirements or ta
   - IF a push to Kuma times out after its retry THEN THE SYSTEM SHALL open a breaker, queue the latest push per monitor, re-probe Kuma every 5 s and flush the queue when Kuma answers.
   - IF one cycle raises THEN THE SYSTEM SHALL log it, skip that cycle's self-heartbeat and keep running with its state intact.
   - WHEN Kuma has been unreachable for 180 s THE SYSTEM SHALL restart Kuma at most once per 300 s, never inside the maintenance window.
+  - WHEN Kuma has rejected pushes with a statistics-row constraint error for 180 s THE SYSTEM SHALL restart Kuma at most once per 1800 s, never inside the maintenance window.
+  - IF Kuma answers a push with any other error (for example an unknown token) THEN THE SYSTEM SHALL NOT restart Kuma.
 
 ### FR-HEAL-01 Strike-gated auto-recovery
 
-- Satisfied by: `scripts/maint/lib/pusher.py` (strikes), `scripts/maint/lib/recovery.py` (`trigger_async`, `run`)
+- Satisfied by: `scripts/maint/lib/pusher.py` (strikes), `scripts/maint/lib/recovery.py` (`trigger_async`, `run`), `scripts/maint/lib/lifecycle.py` (`start_age_s`), `scripts/ops/heartbeat-listmonk.sh`
 - Story: As the operator, I want a failing app restarted without me, so that members rarely see an outage.
 - Acceptance:
   - WHEN an app fails 3 consecutive probes THE SYSTEM SHALL start recovery: restart, back off per the manifest, re-probe, then confirm through Kuma after the recheck delay.
   - WHILE an app is push-suppressed, in a pause window or inside the maintenance window THE SYSTEM SHALL push it UP with a labelled note and SHALL NOT probe or recover it.
   - THE SYSTEM SHALL run at most 5 recoveries at once and at most one per app.
   - WHEN recovery is exhausted THE SYSTEM SHALL latch the app as failed and re-arm one more recovery after 900 s; a passing probe SHALL clear the latch at once.
+  - WHILE an app's systemd unit is active or activating, has no automatic restart since its last start, and is younger than `start_grace_s` (default 600 s, per-app override in the manifest) THE SYSTEM SHALL treat a failed probe as still starting and SHALL NOT restart, latch or page the app. Its Kuma monitor SHALL still be pushed DOWN.
+  - WHEN `start_grace_s` has passed and the probe still fails THE SYSTEM SHALL run recovery, even if the process is alive.
+  - WHEN recovery waits after its own restart THE SYSTEM SHALL stop that wait at most `start_grace_s` after the restart, whatever the unit age is.
+  - IF the unit is failed, inactive or was restarted by systemd since its last start, or its age cannot be read, THEN THE SYSTEM SHALL recover the app without a grace.
+  - WHEN the operator runs `manitoba-maint recover <app>` THE SYSTEM SHALL do the first restart at once.
+  - WHILE Listmonk is activating THE SYSTEM SHALL NOT restart it from the cron heartbeat.
 
 ### FR-HEAL-02 Escalation and rollback
 
 - Satisfied by: `scripts/maint/lib/recovery.py` (auto-downgrade, crash-loop, older-build, wedged, page_once)
 - Story: As the operator, I want to be paged once per outage with the right remedy, so that I am not woken repeatedly for the same failure.
 - Acceptance:
-  - WHEN recovery is exhausted and the app recorded a `previous_version` THE SYSTEM SHALL try one automatic downgrade before paging.
+  - WHEN recovery is exhausted, each restart having had its full start grace or a crash, and the app recorded a `previous_version` THE SYSTEM SHALL try one automatic downgrade before paging.
   - WHEN an app restarts healthy but keeps dying (unit auto-restarts, or a failed re-probe) THE SYSTEM SHALL report it as crash-looping, not as a Kuma problem.
   - IF the provider CLI reports an "older build" or a wedged container THEN THE SYSTEM SHALL stop retrying at once and page with the specific remedy.
   - THE SYSTEM SHALL send each escalation page at most once per 24 h per app, recorded in a ledger that survives restarts and fails open; a healthy probe SHALL clear the ledger entry.
@@ -100,9 +108,11 @@ The numbered requirements, and nothing else. A job that needs requirements or ta
 - Satisfied by: `scripts/maint/bootstrap-kuma-monitors.py`, `scripts/maint/lib/kuma.py`, `manifest/jobs.yaml`, audit class C-01
 - Story: As the operator, I want a silent job to go red, so that a dead timer is never mistaken for a healthy one.
 - Acceptance:
-  - THE SYSTEM SHALL keep one push monitor per manifest app, per canary, and per standalone self-pusher, plus the pusher self-heartbeat and the fleet aggregate (86 active monitors on 2026-12-21).
+  - THE SYSTEM SHALL keep one push monitor per manifest app, per canary, and per standalone self-pusher, plus the pusher self-heartbeat and the fleet aggregate (87 monitors on 2026-12-30).
   - THE SYSTEM SHALL size each push monitor's heartbeat window from its schedule (90 s for apps up to 691200 s for the weekly digest) with 2 retries 60 s apart.
   - WHEN `manifest/jobs.yaml` declares a timer without a Kuma monitor or an adjudicated `no_monitor_reason` THE SYSTEM SHALL report an enforced audit finding (C-01).
+  - WHEN a canary push is rejected with a daily statistics-row constraint error THE SYSTEM SHALL signal the pusher, and only the pusher SHALL restart Kuma.
+  - IF that signal is from before the current UTC day THEN THE SYSTEM SHALL delete it and SHALL NOT restart Kuma.
 
 ### FR-MON-03 Tdarr transcode stall canary
 
@@ -123,6 +133,8 @@ The numbered requirements, and nothing else. A job that needs requirements or ta
   - IF the paging block cannot be read THEN THE SYSTEM SHALL page tagged notifies anyway (fail open) and keep untagged ones quiet.
   - WHEN a page is `error` or `critical` THE SYSTEM SHALL mention the operator; `warning` and `info` SHALL NOT.
   - WHEN the Kuma channels are reconciled THE SYSTEM SHALL attach the auto-heal webhook to every monitor and the Discord channel to exactly the paging set, and SHALL fail the reconcile on any mismatch.
+  - WHEN a page that opens a job (FR-FIX-01) is posted by notify THE SYSTEM SHALL add the line "Claude has been called." to it; when the fixer is off or at a limit the line SHALL say that instead.
+  - THE SYSTEM SHALL put a fixed line on Kuma's own channel messages that says Claude answers DOWN alerts there.
 
 ### FR-PAGE-02 Fleet storm
 
@@ -131,6 +143,62 @@ The numbered requirements, and nothing else. A job that needs requirements or ta
 - Acceptance:
   - WHEN 8 or more app monitors are down in the same cycle THE SYSTEM SHALL mark a fleet storm, push the fleet monitor DOWN with the count, and send one warning naming up to 8 apps.
   - WHEN the storm clears THE SYSTEM SHALL send one info note.
+
+### FR-FIX-01 A page opens one Claude job (added)
+
+- Satisfied by: `scripts/maint/lib/fix_jobs.py`, `scripts/maint/lib/notify.py`, `scripts/maint/page-fixer.py`
+- Story: As the operator, I want each page to start a repair by itself, so that I do not have to start it.
+- Acceptance:
+  - WHEN a monitor of the manifest `paging:` block goes DOWN in Kuma, or a `warning`, `error` or `critical` notify is posted for such a monitor, THE SYSTEM SHALL open a Claude job within 2 minutes.
+  - WHILE a job is open THE SYSTEM SHALL add further pages to that job and SHALL NOT start a second one.
+  - THE SYSTEM SHALL NOT open a job for a page that is held for the weekly summary, for an `info` post, or for Claude's own posts.
+  - WHILE the Monday maintenance window or a provider maintenance is active THE SYSTEM SHALL keep the job waiting and start it afterwards, if the monitor is still DOWN.
+  - WHEN every monitor of a job is UP before Claude has started THE SYSTEM SHALL close the job without using the API.
+
+### FR-FIX-02 Claude reports in the alert channel (added)
+
+- Satisfied by: `scripts/maint/page-fixer.py`
+- Story: As the operator, I want to see in the channel that Claude has the job and how it ended, so that I know whether I must act.
+- Acceptance:
+  - WHEN a job is opened THE SYSTEM SHALL post "Claude: job received" with the monitor names to the alert channel, without a mention.
+  - WHEN a job ends and every monitor of the job is UP THE SYSTEM SHALL post "Claude: complete" with the cause, what was done and the cost, without a mention.
+  - IF a monitor of the job is still DOWN 10 minutes after Claude has finished, or Claude failed, ran out of time or money, or could not start, THEN THE SYSTEM SHALL post "Claude: operator needed" with the reason and mention the operator.
+  - THE SYSTEM SHALL decide "complete" from the monitor state, never from Claude's own statement.
+  - THE SYSTEM SHALL mask member addresses in these posts and SHALL NOT name a member or what a member watches.
+
+### FR-FIX-03 Claude repairs through a fixed list of actions (added)
+
+- Satisfied by: `scripts/maint/fixer_tools.py`, `scripts/maint/page-fixer.py`
+- Story: As the operator, I want an unattended Claude to be unable to do harm, so that a hostile file name in a log cannot steer it into damage.
+- Acceptance:
+  - THE SYSTEM SHALL give Claude one program with a fixed list of actions, and no other shell command, file access or web access.
+  - THE SYSTEM SHALL offer: status, quota, unit state, logs, a canary run, recovery or restart of an app of the manifest, restart of Kuma or of the pusher, a missing search and removal of a stuck download.
+  - THE SYSTEM SHALL refuse logs of Plex, Seerr, Tautulli, Listmonk and nginx, because they hold member identity.
+  - THE SYSTEM SHALL offer no action that deletes library media, changes member access, changes code or configuration, or shows a secret.
+  - WHILE an app is still inside its start grace (FR-HEAL-01) THE SYSTEM SHALL refuse to restart it.
+  - WHERE the monitor is QFlix Entitlement Gate, Canary Quota or Canary REA Liveness THE SYSTEM SHALL offer only the reading actions, and Claude reports the cause.
+  - WHEN the cause is a defect in the code THE SYSTEM SHALL report it as "operator needed" and SHALL NOT change the code, because code changes need an approved specification.
+  - THE SYSTEM SHALL record every action of a job on the box.
+
+### FR-FIX-04 Spending limits and off switch (added)
+
+- Satisfied by: `scripts/maint/lib/fix_jobs.py`, `manifest/apps.yaml` `fixer:`, `scripts/configure/350-claude-fixer-install.sh`
+- Story: As the operator, I want the free monthly credit to be enough, so that a bad day never costs money.
+- Acceptance:
+  - THE SYSTEM SHALL stop a job at 5 US dollars or 25 minutes.
+  - IF the jobs of the UTC day have cost 20 dollars, or those of the UTC month 100 dollars, THEN THE SYSTEM SHALL NOT start Claude and SHALL post "operator needed" with that reason.
+  - IF a monitor already had 2 jobs in the last 24 hours THEN THE SYSTEM SHALL NOT start a third one and SHALL post "operator needed".
+  - IF the cost of a job cannot be read THEN THE SYSTEM SHALL count it as 5 dollars.
+  - WHEN the operator switches the fixer off THE SYSTEM SHALL page as before, without a job.
+  - THE SYSTEM SHALL use an API key of its own and SHALL NOT use the subscription.
+
+### FR-FIX-05 The fixer is watched (added)
+
+- Satisfied by: `scripts/maint/page-fixer.py`, `scripts/maint/lib/kuma.py`, `scripts/maint/systemd/manitoba-maint-page-fixer.timer`
+- Story: As the operator, I want to know when the fixer itself is dead, so that I do not wait for it.
+- Acceptance:
+  - WHEN the fixer has not run for 10 minutes THE SYSTEM SHALL turn its own Kuma monitor DOWN.
+  - WHEN a job is found that was cut off, for example by a restart of the box, THE SYSTEM SHALL close it as "operator needed".
 
 ### FR-AUD-01 Offline audit regime
 
@@ -287,6 +355,7 @@ The numbered requirements, and nothing else. A job that needs requirements or ta
   - THE SYSTEM SHALL not surface any member's viewing activity (who watched what, who is streaming now) in any dashboard, tool, report or log the repo produces; content presence and counts are allowed.
   - THE SYSTEM SHALL keep member emails, usernames and real hostnames out of every tracked file, enforced by tests over `git ls-files`.
   - WHEN a member address must appear in an operator message THE SYSTEM SHALL mask it.
+  - Member identity in collected logs: FR-LOG-03 and FR-LOG-04.
 
 ### FR-SEC-01 Secrets
 
@@ -295,15 +364,20 @@ The numbered requirements, and nothing else. A job that needs requirements or ta
 - Acceptance:
   - THE SYSTEM SHALL read secrets only from the untracked secrets directory and write them mode 600.
   - IF a secret file on the box grants any group or world permission THEN THE SYSTEM SHALL report it as a live audit finding (L-04).
+  - WHERE a service has a password file of its own THE SYSTEM SHALL use that file first in every script that logs in to or installs the service, and the shared password only when the file is missing or empty.
+  - WHEN a new box is prepared THE SYSTEM SHALL copy the password file of every service that has one, and SHALL go on without an error when an optional file is missing.
 
 ### FR-DEP-01 Release path
 
-- Satisfied by: GitHub branch protection (per `CLAUDE.md`), `scripts/configure/240-maintenance-install.sh` (install smoke)
+- Satisfied by: GitHub branch protection (per `CLAUDE.md`), `scripts/configure/240-maintenance-install.sh` (install smoke), `scripts/data/qflix-faq.html`, `scripts/canaries/deploy-drift.sh`, `scripts/smoke-test-plex.sh`
 - Story: As the operator, I want only tested code on the box, so that master is always safe to deploy.
 - Acceptance:
   - THE SYSTEM SHALL accept changes to master only through a pull request with green `pytest`, `audit` and `pwsh` checks.
   - WHEN `240-maintenance-install.sh` deploys THE SYSTEM SHALL ship the maintenance system and fail unless its install smoke passes, including a scheduled timer and a push token for every canary.
   - THE SYSTEM SHALL not run deploys during the maintenance window.
+  - THE SYSTEM SHALL give members a FAQ whose status link opens the live status page.
+  - WHEN the deployed FAQ differs from the FAQ on master THE SYSTEM SHALL report it as deploy drift.
+  - THE SYSTEM SHALL NOT stop a member stream from a smoke test.
 
 ### FR-APP-04 App lifecycle commands (added)
 
@@ -360,6 +434,27 @@ The numbered requirements, and nothing else. A job that needs requirements or ta
   - IF the matching Sonarr or Radarr is red THEN THE SYSTEM SHALL refuse to replace anything on it.
   - THE SYSTEM SHALL keep snapshots 30 days, collected logs 7 days and events 365 days.
 
+### FR-LOG-03 Member identity is masked in collected logs (added)
+
+- Satisfied by: `scripts/mcp/log_privacy.py`, `scripts/mcp/logs.py` (`parse_line`), `scripts/local-llm/qflix-rea.ps1` (`collect_cap`), `tests/unit/test_log_privacy.py`
+- Story: As a member, I want my name and address kept out of the collected logs, so that nobody who reads them learns who I am.
+- Acceptance:
+  - WHEN a collected log line contains an email address THE SYSTEM SHALL replace it with `<email>`.
+  - WHEN it contains a public internet address, version 4 or 6, THE SYSTEM SHALL replace it with `<ip>`.
+  - WHEN it contains the name of a member known to Seerr or Tautulli, in any letter case and as a whole word, THE SYSTEM SHALL replace it with `<member>`.
+  - WHERE a member's name is shorter than 5 characters THE SYSTEM SHALL replace it only next to a word that marks a user, such as `user`, `username` or `friendly_name`, so that ordinary words survive.
+  - THE SYSTEM SHALL apply this before a line is stored, returned by a workstation tool, or handed to the review agent.
+  - THE SYSTEM SHALL keep private addresses, version numbers and the operator's own account name readable.
+
+### FR-LOG-04 No member list, no member-facing logs (added)
+
+- Satisfied by: `scripts/mcp/log_privacy.py` (`load_members`), `scripts/maint/qflix-vlogs-ingest.py`, `scripts/mcp/logs.py` (`collect_for`)
+- Story: As a member, I want logs held back when my name cannot be recognized, so that a broken database does not expose me.
+- Acceptance:
+  - IF the member list cannot be read THEN THE SYSTEM SHALL hold back the logs of Seerr, Tautulli, Plex, Listmonk and nginx, and report an error that names the cause without naming a member.
+  - WHEN the list can be read again THE SYSTEM SHALL collect the held-back lines, so that none is lost.
+  - WHILE the list cannot be read THE SYSTEM SHALL keep collecting every other app, with emails and public addresses masked.
+
 ### FR-WS-01 Workstation tool server (added)
 
 - Satisfied by: `scripts/local/qflix-mcp/qflix_mcp.py`
@@ -375,7 +470,19 @@ The numbered requirements, and nothing else. A job that needs requirements or ta
 - Acceptance:
   - THE SYSTEM SHALL read the logs with local models every Monday from 12:00 workstation time and retry hourly until it has a verdict or midnight comes.
   - WHEN fewer than two models agree on a finding THE SYSTEM SHALL record it and SHALL NOT report it as a fault.
+  - WHILE the PC has been up for less than 15 minutes THE SYSTEM SHALL keep waiting for the tunnel and SHALL NOT record or page `tunnel_timeout`.
+  - WHEN the PC has been up for 15 minutes or more, or its uptime cannot be read, THE SYSTEM SHALL wait 120 s for the tunnel.
   - FR-AUD-04 watches this job from the box.
+
+### FR-WS-03 Workstation tunnel watchdog (added)
+
+- Satisfied by: `scripts/local/tunnel-lib.ps1`, `tests/local-llm/test-tunnel-lib.ps1`
+- Story: As the operator, I want the tunnel repaired soon after a boot, so that nothing on my PC pages because it was not up yet.
+- Acceptance:
+  - WHILE the tunnel watchdog has run for less than 10 minutes THE SYSTEM SHALL check the tunnel every 30 s, and after that every 300 s.
+  - WHEN a check finds the tunnel down and its ssh process is older than 45 s, or has ended, THE SYSTEM SHALL restart it.
+  - THE SYSTEM SHALL give up a connection attempt after 15 s.
+  - THE SYSTEM SHALL keep the error output of ssh in a local log of at most 1 MB, with the time of each start.
 
 ### FR-PHONE-01 QFlix Admin app (added)
 

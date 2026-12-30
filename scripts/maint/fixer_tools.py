@@ -82,7 +82,7 @@ UNIT_PROPS = ("Id", "LoadState", "ActiveState", "SubState", "Result", "NRestarts
               "ExecMainStatus", "ActiveEnterTimestamp", "InactiveEnterTimestamp",
               "LastTriggerUSec", "NextElapseUSecRealtime")
 
-RECOVERED_EVENTS = ("recovered", "auto_downgraded", "healthy_locally_kuma_down")
+RECOVERED_EVENTS = ("recovered", "healthy_locally_kuma_down")
 
 KUMA_GRACE_S = 300.0         # as the pusher's own cooldown for the same restart
 KUMA_TIMEOUT_S = 180.0
@@ -127,36 +127,47 @@ class Action(NamedTuple):
 # ---------------------------------------------------------------------------
 
 _MASK = "<redacted>"
-_SECRET_NAME = r"(?:api[_-]?key|token|passw(?:or)?d|passkey|secret|authkey|torrent_pass|rss[_-]?key)"
+_SECRET_NAME = (r"(?:api[_-]?key|token|passw(?:or)?d|passkey|secret|authkey|torrent_pass"
+                r"|rss[_-]?key|\bpwd|\bpass)")
 _SECRET_NAME_RE = re.compile(_SECRET_NAME + r"$", re.I)
 _MASKS = (
     (re.compile(r"((?:authorization|cookie)[\"']?\s*[:=]\s*).+", re.I), r"\1" + _MASK),
     (re.compile(r"(\bbearer\s+)\S+", re.I), r"\1" + _MASK),
-    (re.compile(r"(" + _SECRET_NAME + r"[\"']?\s*[:=]\s*[\"']?)[^\s\"'&,;<]+", re.I), r"\1" + _MASK),
+    # The backslash: JSON inside JSON escapes its quotes.
+    (re.compile(r"(" + _SECRET_NAME + r"[\"'\\]*\s*[:=]\s*[\"'\\]*)[^\s\"'&,;<\\]+", re.I), r"\1" + _MASK),
+    (re.compile(r"\b[0-9a-f]{32}\b", re.I), _MASK),      # an *arr key without its name
     (re.compile(r"(/api/push/)[^\s/?\"']+"), r"\1" + _MASK),
     (re.compile(r"(/webhooks/)[^\s\"']+"), r"\1" + _MASK),
     (re.compile(r"(://)[^\s/@]+@"), r"\1" + _MASK + "@"),
     (re.compile(r"\bsk-[A-Za-z0-9_-]{12,}"), _MASK),
     (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "<email>"),
 )
-_IPV4_RE = re.compile(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])")
+# IPv4, or IPv6 of the public range 2000::/3 (its first group has four digits).
+_IP_RE = re.compile(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\d|\.\d)"
+                    r"|(?<![0-9A-Fa-f])[23][0-9A-Fa-f]{3}:[0-9A-Fa-f:]*[0-9A-Fa-f:]")
+_CUT_WORD_RE = re.compile(r"[^\s\"'&,;<>()]*$")
 
 
 def _mask_ip(match) -> str:
     """Public addresses only: a private or loopback one is needed to diagnose."""
-    try:
-        return "<ip>" if ipaddress.ip_address(match.group(0)).is_global else match.group(0)
-    except ValueError:
-        return match.group(0)
+    text = match.group(0)
+    for address in (text, text.rstrip(":")):       # "2606:4700::1: refused"
+        try:
+            return "<ip>" + text[len(address):] if ipaddress.ip_address(address).is_global else text
+        except ValueError:
+            continue
+    return text
 
 
 def redact(value):
     """Mask secrets, e-mail and public IP addresses, and cut long lines."""
     if isinstance(value, str):
         text = value[:MAX_LINE_CHARS * 5]
+        if len(text) < len(value):         # half an address or key matches no rule
+            text = _CUT_WORD_RE.sub("", text)
         for pattern, mask in _MASKS:
             text = pattern.sub(mask, text)
-        return _IPV4_RE.sub(_mask_ip, text)[:MAX_LINE_CHARS]
+        return _IP_RE.sub(_mask_ip, text)[:MAX_LINE_CHARS]
     if isinstance(value, dict):
         return {str(k): _MASK if isinstance(v, str) and v and _SECRET_NAME_RE.search(str(k))
                 else redact(v) for k, v in value.items()}
@@ -517,8 +528,17 @@ def _canary(args: List[str]) -> dict:
 def _recover(args: List[str]) -> dict:
     man, app = _repairable_app(args[0])
     from lib import recovery
-    # run(), not trigger_async(): its worker thread would die with this process.
-    res = recovery.run(app.name, manifest=man)
+    # After its last restart run() would install the previous release of the app.
+    # Self-heal may do that; Claude may not change code (FR-FIX-03). None is the
+    # answer for "no previous release", so run() ends in "failed". Reading the
+    # name first makes a rename in recovery.py an error here, never a rollback.
+    rollback = recovery._attempt_auto_downgrade
+    recovery._attempt_auto_downgrade = lambda app, attempts: None
+    try:
+        # run(), not trigger_async(): its worker thread would die with this process.
+        res = recovery.run(app.name, manifest=man)
+    finally:
+        recovery._attempt_auto_downgrade = rollback
     return _answer(res["event"] in RECOVERED_EVENTS, "recover %s: %s after %s attempt(s)" % (
         app.name, res["event"], res["attempts"]),
         ["local health: %s" % res["final_health"], "kuma: %s" % res["kuma_status"]])

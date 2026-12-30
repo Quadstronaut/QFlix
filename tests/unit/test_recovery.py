@@ -555,12 +555,8 @@ class TestRecoveryLocking:
             orig = recovery_mod._LOCK_ACQUIRE_TIMEOUT_S
             recovery_mod._LOCK_ACQUIRE_TIMEOUT_S = 0.2
             try:
-                with patch("lib.recovery.lifecycle.restart", side_effect=_slow_lifecycle), \
-                     patch("lib.recovery.health.probe", return_value=_ok_health()), \
-                     patch("lib.recovery.notify.notify"), \
-                     patch("lib.recovery.state.record"), \
-                     patch("lib.recovery.time.sleep"):
-                    second_result["r"] = run("sonarr", manifest=manifest)
+                # The patches of the main thread hold here too; see the next test.
+                second_result["r"] = run("sonarr", manifest=manifest)
             finally:
                 recovery_mod._LOCK_ACQUIRE_TIMEOUT_S = orig
 
@@ -590,41 +586,41 @@ class TestRecoveryLocking:
         sonarr_started = threading.Event()
         radarr_started = threading.Event()
 
-        def _sonarr_lifecycle(a, **kw):
-            sonarr_started.set()
-            radarr_started.wait(timeout=3)
-            return _ok_lifecycle()
+        overlapped = []
 
-        def _radarr_lifecycle(a, **kw):
-            radarr_started.set()
+        def _lifecycle(a, **kw):
+            if a.name == "sonarr":
+                sonarr_started.set()
+                overlapped.append(radarr_started.wait(timeout=3))
+            else:
+                radarr_started.set()
             return _ok_lifecycle()
 
         results = {}
 
         def _run_sonarr():
-            with patch("lib.recovery.lifecycle.restart", side_effect=_sonarr_lifecycle), \
-                 patch("lib.recovery.health.probe", return_value=_ok_health()), \
-                 patch("lib.recovery.notify.notify"), \
-                 patch("lib.recovery.state.record"), \
-                 patch("lib.recovery.time.sleep"):
-                results["sonarr"] = run("sonarr", manifest=manifest)
+            results["sonarr"] = run("sonarr", manifest=manifest)
 
         def _run_radarr():
             sonarr_started.wait(timeout=3)
-            with patch("lib.recovery.lifecycle.restart", side_effect=_radarr_lifecycle), \
-                 patch("lib.recovery.health.probe", return_value=_ok_health()), \
-                 patch("lib.recovery.notify.notify"), \
-                 patch("lib.recovery.state.record"), \
-                 patch("lib.recovery.time.sleep"):
-                results["radarr"] = run("radarr", manifest=manifest)
+            results["radarr"] = run("radarr", manifest=manifest)
 
-        t1 = threading.Thread(target=_run_sonarr)
-        t2 = threading.Thread(target=_run_radarr)
-        t1.start()
-        t2.start()
-        t1.join(timeout=10)
-        t2.join(timeout=10)
+        # One set of patches, around both threads. A patch per thread overlaps:
+        # when sonarr leaves first, radarr "restores" sonarr's mocks for good and
+        # later tests of the same process get a fake health.probe and state.record.
+        with patch("lib.recovery.lifecycle.restart", side_effect=_lifecycle), \
+             patch("lib.recovery.health.probe", return_value=_ok_health()), \
+             patch("lib.recovery.notify.notify"), \
+             patch("lib.recovery.state.record"), \
+             patch("lib.recovery.time.sleep"):
+            t1 = threading.Thread(target=_run_sonarr)
+            t2 = threading.Thread(target=_run_radarr)
+            t1.start()
+            t2.start()
+            t1.join(timeout=10)
+            t2.join(timeout=10)
 
+        assert overlapped == [True], "radarr had to wait for sonarr's recovery"
         assert results["sonarr"]["event"] == "recovered"
         assert results["radarr"]["event"] == "recovered"
 

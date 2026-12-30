@@ -448,7 +448,12 @@ SECTION_CAP=__SECTION_CAP__
 TMP=$(mktemp -d -t qflix-rea.XXXXXX)
 trap 'rm -rf "$TMP"' EXIT
 
-# collect_cap <name> <cap> <cmd...> - run a collector, cap it, base64 it.
+# collect_cap <name> <cap> <cmd...> - run a collector, mask it, cap it, base64 it.
+#
+# MEMBER IDENTITY (QFLX-137). Some collectors read log files directly, so every
+# section goes through the box's log_privacy.py filter before it is stored. The
+# cap applies to the masked text. A filter that fails (member list unreadable,
+# module not installed) withholds the section: unmasked text never ships.
 #
 # LINE-SAFE TRUNCATION (2026-08-25). The cap is a BYTE cut, and a byte cut lands
 # wherever it lands - including in the middle of a "===== path =====" header.
@@ -464,10 +469,14 @@ trap 'rm -rf "$TMP"' EXIT
 # cap or fewer, nothing was cut and every line is whole - drop nothing. Detecting
 # truncation by byte count rather than always dropping the last line keeps short
 # sections byte-identical to what they have always shipped.
+MASK="$HOME/scripts/mcp/log_privacy.py"
 collect_cap() {
   local name="$1"; local cap="$2"; shift 2
   local raw="$TMP/.raw.$name"
-  ( "$@" 2>&1 || true ) | head -c "$((cap + 1))" > "$raw"
+  if ! ( "$@" 2>&1 || true ) | python3 "$MASK" --filter > "$TMP/.masked.$name" 2>/dev/null; then
+    printf '# collector-error: section=%s member identity filter failed; content WITHHELD\n' "$name" > "$TMP/.masked.$name"
+  fi
+  head -c "$((cap + 1))" "$TMP/.masked.$name" > "$raw"
   if [ "$(wc -c < "$raw" 2>/dev/null || echo 0)" -gt "$cap" ]; then
     head -c "$cap" "$raw" | sed -e '$d' | base64 -w0 > "$TMP/$name"
   else
@@ -2310,6 +2319,21 @@ function Wait-ForTunnel {
     return $false
 }
 
+# QFLX-133: a catch-up run right after a boot starts before the tunnel is up.
+# Keep waiting until the PC has been up 15 minutes; never less than 120 s.
+function Get-TunnelWaitSec {
+    param([Nullable[double]]$UptimeSec)
+    if ($null -eq $UptimeSec -or $UptimeSec -lt 0) { return $Script:TunnelWaitSec }
+    return [int][Math]::Max($Script:TunnelWaitSec, [Math]::Ceiling(900 - $UptimeSec))
+}
+
+function Get-UptimeSec {
+    try {
+        $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+        return ((Get-Date) - $os.LastBootUpTime).TotalSeconds
+    } catch { return $null }
+}
+
 function Test-OllamaHealth {
     try {
         Invoke-RestMethod -Uri "$Script:OllamaBase/api/tags" -TimeoutSec 5 -ErrorAction Stop | Out-Null
@@ -3014,10 +3038,11 @@ function Invoke-Main {
 
         # Phase 0b: tunnel readiness
         if (-not $Once) {
-            if (-not (Wait-ForTunnel)) {
+            $waitSec = Get-TunnelWaitSec -UptimeSec (Get-UptimeSec)
+            if (-not (Wait-ForTunnel -MaxSec $waitSec)) {
                 Send-DeadmanAlert -Reason 'tunnel_timeout' -Webhook $webhook -OpId $opId `
                     -Title '[WARN] QFlix REA - SSH tunnel never came up' `
-                    -Description "The reverse SSH tunnel to the seedbox did not open port $($Script:TunnelProbePort) within $($Script:TunnelWaitSec)s. Audit skipped.`n`nNext check: next hourly retry (Mondays until midnight), else next Monday 12:00. Manual fix: verify the tunnel service is running and SSH connectivity to the seedbox."
+                    -Description "The reverse SSH tunnel to the seedbox did not open port $($Script:TunnelProbePort) within $($waitSec)s. Audit skipped.`n`nNext check: next hourly retry (Mondays until midnight), else next Monday 12:00. Manual fix: verify the tunnel service is running and SSH connectivity to the seedbox."
                 return 0
             }
         }

@@ -16,7 +16,7 @@ It runs on one rented, shared Ultra.cc server (the "box") with no administrator 
 |---|---|
 | Apps in the manifest | 30: 18 native services, 10 scheduled jobs, 1 provider-managed app (Plex), 1 library |
 | End-to-end checks (canaries) | 44 |
-| Monitors in Uptime Kuma | 86, of which 13 page the operator |
+| Monitors in Uptime Kuma | 87, of which 13 page the operator |
 | Media kept | 45 days per file |
 | Release state | Maintenance: bug fixes and dependency updates only |
 
@@ -66,13 +66,15 @@ flowchart TB
     lib[(Media library)]
     maint[manitoba-maint: probe, repair, window, canaries]
     jobs[Scheduled jobs: retention, janitors, access gate, newsletter]
-    kuma[(Uptime Kuma: 86 push monitors)]
+    kuma[(Uptime Kuma: 87 push monitors)]
+    fixer[Page fixer: Claude with a fixed list of actions]
     logs[(VictoriaLogs: 90 days)]
   end
 
   indexers[Indexers, Usenet provider]
   ent[Entitlement service]
   discord[Discord]
+  claude[Claude API, own key and budget]
   pc[Workstation: tunnel, tool server, weekly log audit]
   phone[Phone: QFlix Admin app]
 
@@ -87,6 +89,10 @@ flowchart TB
   jobs --> ent
   arr --> logs
   maint -->|only member-facing faults| discord --> operator
+  kuma -->|a page| fixer
+  fixer <--> claude
+  fixer -->|restart, search, unstick| arr
+  fixer -->|received, complete, operator needed| discord
   operator --> pc & phone
   pc -->|SSH| maint
   phone -->|SSH, one fixed command| maint
@@ -100,6 +106,7 @@ Main design decisions:
 4. **Every concern is its own job.** Each has its own module, timer and monitor, so one failure cannot hide another.
 5. **When unsure, do nothing to members.** An unknown access answer changes nothing. An unknown file age keeps the file.
 6. **Nothing essential depends on the workstation.** The collector and log ingest moved to the box. The workstation adds a second opinion and convenience.
+7. **An unattended Claude gets actions, not a shell.** The page fixer can run one program with a fixed list of actions, so text in a log cannot talk it into damage. "Complete" comes from the monitors, never from Claude.
 
 ### Main flows
 
@@ -118,6 +125,7 @@ Main design decisions:
 2. After three failed probes, recovery restarts the app up to three times.
 3. If that fails and an older version is known, recovery rolls back once.
 4. If it still fails and members would notice, Discord pages the operator once. Everything else waits for the Monday summary.
+5. The page also starts Claude (FR-FIX-01). It looks for the cause, repairs what its actions allow and reports in the same channel: complete, or operator needed. One file on the box, `~/.opt/maint/page-fixer/off`, switches this off.
 
 **Old media leaves**
 
@@ -135,9 +143,9 @@ Main design decisions:
 
 | Path | Purpose |
 |---|---|
-| `manifest/` | `apps.yaml` (apps, canaries, paging), `jobs.yaml` (79 jobs and the monitor that watches each), audit and policy lists |
+| `manifest/` | `apps.yaml` (apps, canaries, paging), `jobs.yaml` (80 jobs and the monitor that watches each), audit and policy lists |
 | `versions.env` | Pinned app versions |
-| `scripts/maint/` | The `manitoba-maint` daemon, retention, janitors, access gate, audits, collector |
+| `scripts/maint/` | The `manitoba-maint` daemon, page fixer, retention, janitors, access gate, audits, collector |
 | `scripts/canaries/` | One script per canary |
 | `scripts/configure/`, `scripts/install/` | Numbered installers, run from the workstation |
 | `scripts/mcp/` | Helpers on the box for the tool server, the phone and missing-title jobs |
@@ -169,7 +177,7 @@ UTC unless noted.
 
 | When | Job |
 |---|---|
-| Every minute | App probes |
+| Every minute | App probes, page fixer |
 | Every 5 minutes | Log collection, provider maintenance check |
 | Every 15 minutes | Access gate |
 | Hourly | Collector, deploy-drift canary, stuck-download check |
@@ -195,12 +203,13 @@ UTC unless noted.
 ## Configuration and secrets
 
 - Apps, checks and paging: `manifest/apps.yaml`. Versions: `versions.env`.
+- Page fixer: model, limits and read-only monitors are in the `fixer:` block of `manifest/apps.yaml`; its API key is `~/secrets/claude-fixer.key` on the box only.
 - Secrets: one value per file in the untracked `secrets/` folder on the workstation and `~/secrets/` on the box. `docs/secrets-convention.md` lists the names, and `docs/rotation-runbook.md` says how to change them.
 - Live deletes are switched on by small service overrides that exist only on the box, so a fresh install deletes nothing until the operator arms it.
 
 ## External services
 
-Ultra.cc (hosting), Plex, the indexers and one Usenet provider, Discord, TMDB (posters), GitHub (code, tests, Seerr build), the entitlement service, a mail provider for Listmonk, and Claude (newsletter blurb, phone fixer). If any of these stops, the apps on the box keep running with what they have.
+Ultra.cc (hosting), Plex, the indexers and one Usenet provider, Discord, TMDB (posters), GitHub (code, tests, Seerr build), the entitlement service, a mail provider for Listmonk, and Claude (newsletter blurb, phone fixer, page fixer). If any of these stops, the apps on the box keep running with what they have.
 
 ## Security and privacy
 
@@ -208,6 +217,7 @@ Ultra.cc (hosting), Plex, the indexers and one Usenet provider, Discord, TMDB (p
 - This repo is public. Tests refuse member details and real hostnames (FR-PRIV-01).
 - Nothing runs with administrator rights. The box does not offer them.
 - The phone and the invite page have their own keys, each tied to one fixed program.
+- The page fixer sends log lines to Claude only from apps whose logs hold no member identity (FR-FIX-03).
 - Admin access is by SSH only. Wrong user names trigger the provider's ban, so tools never guess them.
 
 ## Build, test and deploy
@@ -222,14 +232,13 @@ The release bar is in `CLAUDE.md`. In short: tests green on master; master, GitH
 ## Known gaps
 
 1. **App databases have no copy off the box.** Sonarr, Radarr, Prowlarr, Bazarr and Tautulli make their own backups, but on the same disk. Seerr, Listmonk's Postgres and SABnzbd have had no new backup archive since they left the provider's containers in October 2026 (checked 2026-12-25). Losing the box would lose requests, subscriptions and history.
-2. **Nothing keeps member identity out of the log store.** FR-LOG-01 copies the Seerr, Tautulli, Plex and Listmonk logs unchanged, and the workstation tools return the lines as they are. A count on 2026-12-25 found no member name or email in the stored lines, so this is a missing guard and not a leak. Being fixed: QFLX-137.
-3. **The wiki is out of date.** It was last updated in August 2026, and most of its counts are wrong.
-4. **There is no license file** in this public repo.
-5. **The release-tag process is dormant.** It waits for a second server that does not exist.
+2. **The wiki is out of date.** It was last updated in August 2026, and most of its counts are wrong.
+3. **There is no license file** in this public repo.
+4. **The release-tag process is dormant.** It waits for a second server that does not exist.
 
 ## Open questions
 
-- **Q1. Fix the two gaps that matter (items 1 and 2)?** Answered by the operator 2026-12-25: fix both. Logs: QFLX-137. Backups: a nightly encrypted copy of the app databases outside the box, with its own specification.
+- **Q1. Fix the two gaps that matter (backups, and member identity in the log store)?** Answered by the operator 2026-12-25: fix both. Logs: done with QFLX-137 on 2026-12-30 (FR-LOG-03, FR-LOG-04). Backups: a nightly encrypted copy of the app databases outside the box, with its own specification.
 - **Q2. The wiki?** Options: (a) retire it and point to this file and the README; (b) update it by hand. Recommendation: (a).
 - **Q3. A license?** Options: (a) none, so all rights stay reserved; (b) an open license. Recommendation: (a).
 - **Q4. The dormant release-tag process?** Options: (a) keep it as is; (b) remove it. Recommendation: (a), because it costs nothing.
