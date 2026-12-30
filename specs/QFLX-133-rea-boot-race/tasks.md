@@ -18,7 +18,7 @@ Each task is one agent run: under 10 files, one check command. Tasks with no `ne
   - tier: standard
   - type: code
 
-- [ ] **T2** The audit waits longer for the tunnel after a boot
+- [x] **T2** The audit waits longer for the tunnel after a boot
   - covers: FR-WS-02
   - files: `scripts/local-llm/qflix-rea.ps1`, `tests/local-llm/test-qflix-rea.ps1`
   - check: `pwsh -NoProfile -File tests/local-llm/test-qflix-rea.ps1`
