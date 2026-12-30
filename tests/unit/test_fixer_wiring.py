@@ -270,10 +270,21 @@ def test_installer_never_reads_the_key():
     assert "ANTHROPIC_API_KEY" not in src
 
 
+# Keys come in two shapes: `sk-ant-api03-...`, and since late 2026 without the part
+# that names the type. So the pattern asks for nothing but the prefix and the length.
+API_KEY = r"sk-ant-[A-Za-z0-9_-]{60,}"
+
+
+@pytest.mark.parametrize("prefix", ["sk-ant-", "sk-ant-api03-"])
+def test_both_key_shapes_are_recognised(prefix):
+    assert re.search(API_KEY, prefix + "9A9aA" * 19)
+
+
 def test_no_api_key_is_in_the_repo():
-    out = subprocess.run(["git", "-C", str(REPO), "grep", "-lE", r"sk-ant-[a-z0-9]+-[A-Za-z0-9_-]{40,}"],
-                         capture_output=True, text=True).stdout
-    assert out == ""
+    out = subprocess.run(["git", "-C", str(REPO), "grep", "-lE", API_KEY],
+                         capture_output=True, text=True)
+    # git grep: 0 = found, 1 = nothing found, anything else = the search did not run
+    assert (out.returncode, out.stdout) == (1, "")
 
 
 FAKE_CLAUDE = "#!/usr/bin/env bash\necho '9.9.9 (Claude Code)'\n"
