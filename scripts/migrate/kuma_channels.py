@@ -28,8 +28,8 @@ no paging block, loud falls back to every monitor (paging_expected null): a
 too-loud side is noisy, a silent one is an outage nobody hears about.
 
 Kuma on the box: port from ~/secrets/uptimekuma.port, login quadstronaut with
-the first readable of ~/secrets/{htpasswd,shared-admin}.password (the same
-pair bootstrap-kuma-monitors.py tries). Exit 0 ok, 1 edit failed, 2 Kuma
+the first that works of ~/secrets/{uptimekuma,htpasswd,shared-admin}.password (the
+same order as maint/lib/kuma_auth.py). Exit 0 ok, 1 edit failed, 2 Kuma
 unreachable / client library missing (could-not-assert).
 """
 from __future__ import annotations
@@ -103,6 +103,11 @@ def summary(monitors: List[dict], humans: Set[int],
             "paging_expected": (len(paging) if paging is not None else None)}
 
 
+# Same order as scripts/maint/lib/kuma_auth.py. Kept here because this file also runs
+# on a new box before the maint library is in place; a test compares the two (QFLX-126).
+KUMA_PASSWORD_NAMES = ("uptimekuma.password", "htpasswd.password", "shared-admin.password")
+
+
 def _secret(name: str) -> str:
     return (Path.home() / "secrets" / name).read_text(encoding="utf-8").strip()
 
@@ -126,9 +131,12 @@ def main(argv: List[str]) -> int:
     try:
         api = UptimeKumaApi("http://127.0.0.1:%s" % port)
         logged = False
-        for pw in ("htpasswd.password", "shared-admin.password"):
+        for pw in KUMA_PASSWORD_NAMES:
             try:
-                api.login(USER, _secret(pw))
+                value = _secret(pw)
+                if not value:          # an empty file must not hide the shared password
+                    continue
+                api.login(USER, value)
                 logged = True
                 break
             except Exception as exc:  # wrong/missing password: try the next one
