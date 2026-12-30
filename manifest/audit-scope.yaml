@@ -119,7 +119,7 @@ repo_areas:
 
   - id: A-root-docs
     surface: S1
-    paths: ["README.md", "inventory.md", "CHANGELOG.md", "todo-after-claude.md", "CLAUDE.md", "SPECIFICATION.md"]
+    paths: ["README.md", "inventory.md", "CHANGELOG.md", "todo-after-claude.md", "CLAUDE.md", "SPECIFICATION.md", "REQUIREMENTS.md"]
     covered_by: [C-06, C-08]
 
   - id: A-specs
@@ -129,7 +129,7 @@ repo_areas:
     note: >-
       spec-mode working files (requirements, design, tasks) per spec. Process
       documentation, not runtime code; the accepted result folds into the root
-      SPECIFICATION.md (A-root-docs). Enrolled with the first spec, QFLX-135.
+      SPECIFICATION.md and REQUIREMENTS.md (A-root-docs). Enrolled with the first spec, QFLX-135.
 
   - id: A-root-config
     surface: S1
