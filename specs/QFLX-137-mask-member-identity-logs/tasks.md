@@ -10,7 +10,7 @@ body_sha: 7bf64dfd712f4e31582018bc7dc5e9cb88ba5209e6a350d56dd38737d67b73ce
 
 Each task is one agent run: under 10 files, one check command. Tasks with no `needs` between them run in parallel.
 
-- [ ] **T1** Masking module with member list, rules and filter command
+- [x] **T1** Masking module with member list, rules and filter command
   - covers: FR-LOG-03, FR-LOG-04
   - files: `scripts/mcp/log_privacy.py`, `tests/unit/test_log_privacy.py`
   - check: `python -m pytest tests/unit/test_log_privacy.py -q`
