@@ -259,11 +259,11 @@ SEERR_REQUESTS_JSON = {
     "results": (
         # user-a: 12 requests within 30d window
         [_seerr_request(i, 5, {"id": 5, "displayName": "user-a",
-                                "plexUsername": "user-a-plex"})
+                                "plexUsername": "user-p"})
          for i in range(12)]
         # one request just outside the 30d window — excluded
         + [_seerr_request(100, 31, {"id": 5, "displayName": "user-a",
-                                     "plexUsername": "user-a-plex"})]
+                                     "plexUsername": "user-p"})]
         # a user with no displayName set — falls back to plexUsername
         + [_seerr_request(101, 2, {"id": 9, "displayName": None,
                                     "plexUsername": "user-b"})]
@@ -294,14 +294,14 @@ def test_top5_requests_missing_requestedby_falls_back_to_unknown():
 
 def test_top5_requests_excludes_outside_window_entirely():
     """A user whose ONLY request is >30d old must not appear at all."""
-    payload = {"results": [_seerr_request(1, 45, {"id": 1, "displayName": "ghost"})]}
+    payload = {"results": [_seerr_request(1, 45, {"id": 1, "displayName": "user-g"})]}
     out = app_status.top5_requests(payload, _now())
     assert out == []
 
 
 def test_top5_requests_caps_at_five():
     payload = {"results": [
-        _seerr_request(i, 1, {"id": i, "displayName": "user{}".format(i)})
+        _seerr_request(i, 1, {"id": i, "displayName": "user-{}".format(i)})
         for i in range(8)
     ]}
     out = app_status.top5_requests(payload, _now())
@@ -315,7 +315,7 @@ def test_top5_requests_caps_at_five():
 TAUTULLI_TOP_USERS_ROWS = [
     {"friendly_name": "user-b", "total_plays": 105, "total_duration": 281520},
     {"friendly_name": "user-a", "total_plays": 40, "total_duration": 90000},
-    {"friendly_name": "quiet_user", "total_plays": 1, "total_duration": 300},
+    {"friendly_name": "user-q", "total_plays": 1, "total_duration": 300},
 ]
 
 
@@ -332,7 +332,7 @@ def test_top5_watch_sorted_desc_by_hours():
 
 
 def test_top5_watch_caps_at_five():
-    rows = [{"friendly_name": "u{}".format(i), "total_plays": 1,
+    rows = [{"friendly_name": "user-{}".format(i), "total_plays": 1,
               "total_duration": i * 100} for i in range(9)]
     out = app_status.top5_watch(rows)
     assert len(out) == 5
@@ -1080,12 +1080,12 @@ def test_bare_run_never_collects_the_per_member_top5_section(monkeypatch):
     monkeypatch.setattr(app_status, "_collect_top5",
                         lambda now: called.append(1) or {
                             "ok": True, "error": None,
-                            "requests_30d": [{"user": "A Member", "count": 3}],
-                            "watch_30d": [{"user": "A Member", "hours": 9, "plays": 4}]})
+                            "requests_30d": [{"user": "user-m", "count": 3}],
+                            "watch_30d": [{"user": "user-m", "hours": 9, "plays": 4}]})
     doc = app_status.run()
     assert called == [], "the per-member collector ran on a bare invocation"
     assert doc["top5"] == {"ok": False, "error": "not_requested"}
-    assert "A Member" not in json.dumps(doc, default=str)
+    assert "user-m" not in json.dumps(doc, default=str)
     assert set(doc.keys()) == CONTRACT_TOP_KEYS, "the document shape is unchanged"
     assert "top5" not in app_status.DEFAULT_SECTIONS
     assert set(app_status.DEFAULT_SECTIONS) == {"quota", "kuma", "streams", "downloads"}
