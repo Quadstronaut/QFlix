@@ -3,10 +3,10 @@
 For apps marked INTERNAL in the public/internal audit (2026-05-10), admin
 access is via SSH tunnel — not the public FQDN. Public routes are protected
 only by each app's own login (see "Public route auth model" below), so an app
-with no working auth must have no route at all. The tunnel is also the
-canonical, no-CSS-quirks experience: the SPA frontend sees itself at `/` and
-all routes work without subpath rewriting (this is why we couldn't host Listmonk
-admin publicly under `/listmonk/`; same logic applies to most modern admin UIs).
+with no working auth must have no route at all. Several admin UIs do also have
+a public route today (Sonarr, Radarr, Prowlarr, Bazarr, qBittorrent, SABnzbd,
+Listmonk admin, the Kuma dashboard), each behind its own login. The tunnel is
+the supported way in.
 
 The recommended pattern is the operator's permanent tunnel daemon at
 `~/Documents/GIT/Ultra.cc/QFlix/scripts/manitoba-tunnel.ps1` — it forwards every
@@ -17,7 +17,7 @@ individual commands below.
 
 | Surface | Public FQDN | Internal admin (tunnel) |
 |---------|-------------|-------------------------|
-| Plex | `https://<fqdn>/web/` (Plex's own SSO) | direct, no admin tunnel |
+| Plex | `https://app.plex.tv/` (Plex account) | direct, no admin tunnel |
 | Seerr (user requests) | `https://seerr-<fqdn>/` (its own subdomain; `https://<fqdn>/seerr/` redirects there) | n/a — users sign in with Plex |
 | qflix-dash (public board) | `https://<fqdn>/` (root redirect) | none (the old `/board/private` page is gone) |
 | Tautulli (watch statistics; has its own sign-in) | `https://<fqdn>/tautulli/` | tunnel: `localhost:17014` |

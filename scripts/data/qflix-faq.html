@@ -678,7 +678,7 @@
           Every Monday at 08:00 America/Phoenix (15:00 UTC, right after the maintenance window closes) a Python job (<code>qflix-newsletter</code>) renders a digest of what's new in Plex, what's on deck for the next two weeks, and a &ldquo;Behind the scenes&rdquo; recap of what changed under the hood that week &mdash; and emails it via Listmonk.
         </p>
         <p>
-          You are subscribed automatically while your membership is active: the nightly sync adds eligible members and removes people whose access has ended. Unsubscribe link at the bottom of every email &mdash; that's standard Listmonk and works instantly.
+          You are subscribed automatically while your membership is active: a nightly sync adds eligible members, and the access gate takes people whose access has ended off the list (it runs every 15 minutes). Unsubscribe link at the bottom of every email &mdash; that's standard Listmonk and works instantly.
         </p>
         <p>Email sections: Pick of Week &rarr; New Movies &rarr; New TV &rarr; New Anime &rarr; Coming Soon &rarr; Behind the scenes &rarr; Nerd Corner.</p>
       </article>
@@ -764,12 +764,11 @@ qbittorrent 17041 | listmonk 42014 | uptime-kuma 42005 | tdarr 42018</code></pre
       <article class="card tut" id="q-window-what-happens" data-tags="maintenance window monday upgrade recyclarr kometa buildarr ucc app-upgrade">
         <h3>What happens during the window? <a class="qhash" href="#q-window-what-happens">#</a></h3>
         <ol>
-          <li>Posts &ldquo;window open&rdquo; to Discord.</li>
+          <li>E-mails subscribers that maintenance is starting. The operator note goes into the Monday summary, not Discord.</li>
           <li>Grabs <code>~/.opt/maint/window.lock</code> (a watchdog at 15:00 UTC clears any stale lock).</li>
           <li>Runs any queued upgrades of the native apps.</li>
           <li>Runs the provider upgrade sweep: <code>app-&lt;name&gt; upgrade</code>, one at a time, for the apps the provider still manages (Plex and Uptime Kuma), then health-checks every app. Recyclarr, Kometa and Buildarr run on their own timers, outside the window.</li>
-          <li>Restores prior service state from the discovery snapshot.</li>
-          <li>Releases the lock + posts &ldquo;window closed&rdquo; with a summary.</li>
+          <li>Runs the smoke checks, waits for Kuma to go green, releases the lock and e-mails subscribers that maintenance is complete.</li>
         </ol>
         <p>
           Pusher auto-heal is <strong>paused</strong> for the window so restarts don't race the upgrade sweep.
@@ -982,11 +981,11 @@ qbittorrent 17041 | listmonk 42014 | uptime-kuma 42005 | tdarr 42018</code></pre
           <thead><tr><th>Tool</th><th>Fires</th><th>What it changes</th></tr></thead>
           <tbody>
             <tr><td><strong>Recyclarr</strong></td><td>Sun 04:30 weekly</td><td>Pulls TRaSH-Guides quality profile JSON &rarr; applies to all 4 *arr servers</td></tr>
-            <tr><td><strong>Buildarr</strong></td><td>daily 04:30 in-window</td><td>Declarative <code>buildarr.yml</code> &rarr; reconciles every other *arr setting (indexer list, download client, notifications, custom formats)</td></tr>
+            <tr><td><strong>Buildarr</strong></td><td>daily 04:30 UTC</td><td>Declarative <code>buildarr.yml</code> &rarr; reconciles every other *arr setting (indexer list, download client, notifications, custom formats)</td></tr>
             <tr><td><strong>Kometa</strong></td><td>daily 03:30</td><td>Plex collections, posters, smart playlists (Plex Meta Manager)</td></tr>
           </tbody>
         </table>
-        <p>If a quality profile mysteriously reverts, it's Recyclarr or Buildarr undoing your manual change at the next window. Edit the YAML, not the *arr UI.</p>
+        <p>If a quality profile mysteriously reverts, it's Recyclarr or Buildarr undoing your manual change at its next run. Edit the YAML, not the *arr UI.</p>
       </article>
 
       <article class="card tut" id="q-prowlarr-sync" data-tags="prowlarr sync indexer push add new app">
@@ -1031,7 +1030,7 @@ qbittorrent 17041 | listmonk 42014 | uptime-kuma 42005 | tdarr 42018</code></pre
       <article class="card tut" id="q-hardlinks" data-tags="hardlink copy inode linkcount path import seedbox shared filesystem">
         <h3>Why hardlinks matter so much <a class="qhash" href="#q-hardlinks">#</a></h3>
         <p>
-          <em>Hardlinks</em> let one file exist at two paths with the same inode &mdash; one copy on disk, two filenames. The *arr stack uses this to import torrents into the Plex library without duplicating the file: qBittorrent keeps seeding from <code>~/data/torrents/</code> while Plex sees the same bytes at <code>~/data/media/</code>.
+          <em>Hardlinks</em> let one file exist at two paths with the same inode &mdash; one copy on disk, two filenames. The *arr stack uses this to import torrents into the Plex library without duplicating the file: qBittorrent keeps seeding from <code>~/downloads/qbittorrent/</code> while Plex sees the same bytes under <code>~/media/</code>.
         </p>
         <p>
           If hardlinks break (e.g., torrents and media end up on different mountpoints), the *arr quietly falls back to <em>copy</em> &mdash; doubling the disk usage and breaking seeding when qflix-reaper later deletes the Plex copy.
@@ -1042,7 +1041,7 @@ qbittorrent 17041 | listmonk 42014 | uptime-kuma 42005 | tdarr 42018</code></pre
       <article class="card tut danger" id="q-disk-full" data-tags="disk full quota seedbox 100% reaper clear space">
         <h3>The seedbox is full / over quota <a class="qhash" href="#q-disk-full">#</a></h3>
         <ol>
-          <li>Check: <code>df -h ~</code> on the seedbox.</li>
+          <li>Check: <code>quota -s</code> on the seedbox. Do not use <code>df</code>: it shows the whole shared disk, not this account's limit.</li>
           <li>Trigger qflix-reaper immediately (dry-run first, then execute): <code>python3 ~/scripts/maint/qflix-reaper.py</code> to preview, then <code>python3 ~/scripts/maint/qflix-reaper.py --execute --json</code> to delete. The quota canary at 90% disk fires this automatically.</li>
           <li>Manually purge old <code>~/.purged-YYYY-MM-DD/</code> quarantine dirs that have aged out.</li>
           <li>Check qBit for completed torrents past their seed ratio that you can remove.</li>
@@ -1141,7 +1140,7 @@ qbittorrent 17041 | listmonk 42014 | uptime-kuma 42005 | tdarr 42018</code></pre
 
       <article class="card warn" id="q-pitfall-5" data-tags="restart wait seerr probe immediately too fast">
         <h3>5. Probing a service immediately after restart <a class="qhash" href="#q-pitfall-5">#</a></h3>
-        <p>After <code>app-X restart</code>, the process exits and re-launches but the port rebind takes a few seconds. Sleep &ge; 10 s before the first probe, especially for Docker-class services (Seerr).</p>
+        <p>After a restart, the process exits and re-launches but the port rebind takes a few seconds. Sleep &ge; 10 s before the first probe, especially for slow starters (Seerr).</p>
       </article>
 
       <article class="card warn" id="q-pitfall-6" data-tags="kuma SQL delete cache phantom monitor restart">
@@ -1181,14 +1180,14 @@ qbittorrent 17041 | listmonk 42014 | uptime-kuma 42005 | tdarr 42018</code></pre
           <li><code>~/bin/manitoba-maint status plex</code> &mdash; is it actually stopped, or just unreachable?</li>
           <li><code>~/bin/manitoba-maint restart plex</code>. Wait 30 s.</li>
           <li>Probe: <code>curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:$(cat ~/secrets/plex.port)/identity</code> &rarr; 200.</li>
-          <li>If still failing: read the Plex logs under <code>~/.apps/plex</code>. Common: storage path missing (mount failed), claim token expired (re-claim in cp.ultra.cc).</li>
+          <li>If still failing: read the Plex logs in <code>~/.config/plex/Library/Application Support/Plex Media Server/Logs</code>. Common: storage path missing (mount failed), claim token expired (re-claim in cp.ultra.cc).</li>
           <li>Force a pusher recompute: <code>systemctl --user restart manitoba-maint-pusher</code>.</li>
         </ol>
       </article>
 
       <article class="card danger" id="q-er-disk" data-tags="disk full emergency space recovery write-fail">
         <h3>The disk is full <a class="qhash" href="#q-er-disk">#</a></h3>
-        <p>See <a href="#q-disk-full">&sect; 13</a>. Sequence: <code>df -h</code> &rarr; run qflix-reaper (<code>python3 ~/scripts/maint/qflix-reaper.py --execute --json</code>) &rarr; purge oldest <code>~/.purged-*</code> &rarr; qBit cleanup &rarr; re-check.</p>
+        <p>See <a href="#q-disk-full">&sect; 13</a>. Sequence: <code>quota -s</code> &rarr; run qflix-reaper (<code>python3 ~/scripts/maint/qflix-reaper.py --execute --json</code>) &rarr; purge oldest <code>~/.purged-*</code> &rarr; qBit cleanup &rarr; re-check.</p>
       </article>
 
       <article class="card danger" id="q-er-everything" data-tags="everything red on fire down restart all">
@@ -1198,8 +1197,8 @@ qbittorrent 17041 | listmonk 42014 | uptime-kuma 42005 | tdarr 42018</code></pre
           <li><code>journalctl --user -u manitoba-maint-pusher -n 200</code> &mdash; look for the first failure (a downstream often cascades).</li>
           <li>Common root cause: nginx down (everything 502), Postgres down (Listmonk red), seedbox over quota (everything write-fails).</li>
           <li>Get nginx up first: <code>app-nginx restart</code>.</li>
-          <li>Then disk: <code>df -h</code>.</li>
-          <li>Then per-app: <code>~/bin/manitoba-maint kuma audit</code> to see the current red list.</li>
+          <li>Then disk: <code>quota -s</code>.</li>
+          <li>Then per-app: <code>~/bin/manitoba-maint status</code> shows app health.</li>
         </ol>
       </article>
 

@@ -26,7 +26,7 @@ back-compat).
 | `sabnzbd.password` (optional) | SABnzbd web login (QFLX-126). Used first by `90-sabnzbd-usenet-install.sh`; absent or empty = `htpasswd.password` | SABnzbd, Config, General |
 | `prowlarr.key` / `.port` / `.urlbase` | Prowlarr API | `~/.apps/prowlarr/config.xml` ApiKey + bootstrap-discover.sh |
 | `sonarr.key` / `sonarr2.key` / `radarr.key` / `radarr2.key` (+ `.port` + `.urlbase` each) | *arr API + listener | bootstrap-discover.sh scrapes config.xml + nginx upstream port |
-| `bazarr.key` / `bazarr2.key` (+ `.port`, `.urlbase`) | Subtitles API | UI / 06-bazarr2.sh |
+| `bazarr.key` / `bazarr2.key` (+ `.port`, `.urlbase`) | Subtitles API | UI / scripts/install/06-bazarr2.sh |
 | `qbittorrent.user` / `.password` / `.port` | qBit WebUI. `.password` is **optional** (QFLX-126): when present and non-empty, `canaries/qbit-stall.sh` and `canaries/hardlink-integrity.sh` log in with it; absent or empty = they use `htpasswd.password` as before, so qBit can be rotated alone. | Ultra.cc panel + bootstrap |
 | `usenet.host` / `.port` / `.user` / `.pass` / `.ssl` / `.connections` | Usenet provider (Frugal block account) — SABnzbd downloads from this | operator signup; consumed by 90-sabnzbd-usenet-install.sh |
 | `sabnzbd.key` / `.port` | SABnzbd API + loopback port (17007; *arr reach it at `172.17.0.1:17007` over the Docker bridge) | 90-sabnzbd-usenet-install.sh scrapes sabnzbd.ini |
@@ -34,7 +34,6 @@ back-compat).
 | `nzbgeek.key` / `.url` | NZBgeek Newznab indexer (Usenet search), added directly to Sonarr | operator signup (https://nzbgeek.info); url `https://api.nzbgeek.info` |
 | `seerr.key` / `.port` / `.urlbase` | Seerr API | UI → Settings → General |
 | `plex.token` / `.host` / `.port` | Plex API | https://www.plex.tv/claim or X-Plex-Token from a web session |
-| `plex.direct_host` (optional) | Direct-access Plex hostname for the dashboard's Plex tile (Ultra.cc shared boxes route a dedicated direct-IP endpoint). Falls back to `<seedbox.host>/web/` if absent. |
 | `tautulli.key` / `.port` | Tautulli API | UI → Settings → Web Interface |
 | `tmdb.read_token` | TMDB API v4 read token | https://themoviedb.org → API |
 | `github.repo` (optional) | `owner/name` of the public repo whose weekly commits drive the newsletter's "Behind the scenes" recap. Defaults to `Quadstronaut/QFlix` if absent. | n/a (public repo; no token) |
