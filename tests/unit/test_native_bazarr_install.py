@@ -159,7 +159,7 @@ general:
   use_radarr: true
   use_sonarr: true
 plex:
-  server_url: https://169-1-2-3.abc.plex.direct:17025
+  server_url: https://203-0-113-10.abc.plex.direct:17025
 sonarr:
   base_url: /sonarr
   ip: example.invalid

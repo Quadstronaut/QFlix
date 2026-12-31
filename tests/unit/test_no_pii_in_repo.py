@@ -17,7 +17,8 @@ Every git-TRACKED file is free of:
   * personal email addresses at consumer mail providers
   * the operator's real seedbox FQDN, in any of its forms
   * the seedbox provider's internal host names
-  * in tracked JSON: member activity rows with real usernames, public IPv4s
+  * member names (beside usage numbers, or under a key that only holds a
+    member's name) and public IPv4 addresses, in every file kind
 
 BOUNDARY IS `git ls-files`, NOT A DIRECTORY WALK
 A walk sees the untracked world -- venvs, caches, the gitignored secrets
@@ -26,18 +27,29 @@ tracked files can leak, so only tracked files are scanned. (The audit regime
 learned the same lesson the hard way: rglob reported 107 files where git
 ls-files reported 3659, at the same commit.)
 
+WHAT IT CANNOT SEE
+A member's name in a running sentence. It has the shape of any other word, so
+no pattern finds it. A green run is not proof that prose is clean.
+
+WHAT IT PRINTS
+The file and the line or path. Never the value: the test log is public too.
+
 WHEN THIS FAILS
 Do not add an exemption. Move the value into `secrets/` and read it at runtime,
 the way `seedbox.host`, `plex.token` and every API key already work.
 """
+import csv
+import io
 import ipaddress
 import json
 import re
 import subprocess
-import sys
+import tomllib
+import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -109,14 +121,28 @@ def _tracked_text_files():
         if not p.is_file():
             continue
         try:
-            yield rel, p.read_text(encoding="utf-8")
+            raw = p.read_bytes()
+            # PowerShell's `>` writes UTF-16; without this such a file is skipped.
+            utf16 = raw.startswith((b"\xff\xfe", b"\xfe\xff"))
+            yield rel.replace("\\", "/"), raw.decode("utf-16" if utf16 else "utf-8-sig")
         except (UnicodeDecodeError, OSError):
             continue          # binary or unreadable: cannot carry a readable address
 
 
+class _Files(list):
+    """pytest prints a failing test's arguments. This one holds file contents."""
+
+    def __repr__(self):
+        return "<%d tracked files>" % len(self)
+
+
+def _line(text, pos):
+    return text.count("\n", 0, pos) + 1
+
+
 @pytest.fixture(scope="module")
 def tracked():
-    files = list(_tracked_text_files())
+    files = _Files(_tracked_text_files())
     assert len(files) > 500, (
         "only %d tracked text files found -- git ls-files is not working, so "
         "this whole test file is vacuous" % len(files))
@@ -132,9 +158,9 @@ def test_no_personal_email_addresses_are_committed(tracked):
             domain = addr.split("@", 1)[1].lower()
             if any(domain == d or domain.endswith("." + d) for d in ALLOWED_DOMAINS):
                 continue
-            # Report the FILE and the domain only. Echoing the local-part into
-            # CI logs would publish the very thing being caught.
-            offenders.append("%s -> ***@%s" % (rel, domain))
+            # File and line only. Echoing any part of the address (a family's
+            # own domain names them too) would publish the very thing caught.
+            offenders.append("%s line %d" % (rel, _line(text, m.start())))
     assert not offenders, (
         "personal email address(es) in tracked files:\n  "
         + "\n  ".join(sorted(set(offenders))[:20])
@@ -153,9 +179,9 @@ def test_no_real_seedbox_hostnames_are_committed(tracked):
     for rel, text in tracked:
         for m in FORBIDDEN_HOSTS.finditer(text):
             hit = m.group(0)
-            if rel.replace("\\", "/") == VENDOR_DOC and VENDOR_ALLOWED.match(hit):
+            if rel == VENDOR_DOC and VENDOR_ALLOWED.match(hit):
                 continue
-            offenders.append("%s -> %s" % (rel, hit))
+            offenders.append("%s line %d" % (rel, _line(text, m.start())))
     assert not offenders, (
         "real infrastructure hostname(s) in tracked files:\n  "
         + "\n  ".join(sorted(set(offenders))[:20])
@@ -220,103 +246,437 @@ def test_this_guard_actually_catches_something():
 
 
 # ---------------------------------------------------------------------------
-# Member activity + public IPs in tracked JSON fixtures (QFLX-121)
+# Member names and public addresses, in every file kind (QFLX-121, QFLX-122)
 #
 # A live status capture sat in two test fixtures for four months carrying
 # member usernames next to their 30-day watch hours / request counts, plus a
-# public IPv4. Every rule above missed it: usernames are not emails, and an IP
-# is not a seedbox FQDN. Fixtures are where live captures land, so tracked
-# .json/.jsonl files get two structural checks:
-#   * an ACTIVITY ROW -- an object pairing `user` with per-person usage
-#     (`hours` / `plays` / `count`) -- must name a synthetic `user-<x>`;
-#   * no string may contain a globally routable IPv4. RFC 5737 TEST-NET
-#     (192.0.2/24, 198.51.100/24, 203.0.113/24), RFC 1918, loopback and CGNAT
-#     are not global, so they remain usable as placeholders.
-# Findings name the file and JSON path only, never the value.
+# public IPv4. Copies of the same rows were in Kotlin, Python and Markdown. The
+# rules above missed all of it: usernames are not emails, and an IP is not a
+# seedbox FQDN. Two passes look for that shape:
+#   * STRUCTURED files (JSON, JSONL, YAML, TOML, XML, CSV) are parsed and walked;
+#   * EVERY file, parsed or not, is read as plain text: objects, calls, tags,
+#     Markdown tables and runs of `key: value` lines. This is what sees samples
+#     inside code and documents, and a structured file that does not parse.
+#
+# A name is allowed only as a synthetic `user-<x>` or a template. RFC 5737
+# TEST-NET (192.0.2/24, 198.51.100/24, 203.0.113/24), RFC 1918, loopback and
+# CGNAT addresses are not global, so they remain usable as placeholders.
 # ---------------------------------------------------------------------------
-_ACTIVITY_KEYS = frozenset({"hours", "plays", "count"})
+# These name a member only when usage sits beside them ("user" is also a login).
+_NAME_KEYS = frozenset({"user", "username", "user_name", "member"})
+# Tautulli's and Seerr's own fields: these never hold anything but a member.
+# Exact spelling on purpose: SABnzbd has a server setting called `displayname`.
+_ALWAYS_NAME_KEYS = frozenset({
+    "friendly_name", "displayName", "display_name", "plexUsername",
+    "plex_username", "jellyfinUsername", "requestedBy", "requested_by"})
+_USAGE_KEYS = frozenset({"hours", "plays", "count", "total_plays",
+                         "total_duration", "watched", "requests"})
+# An object under one of these, keyed by member: {"by_user": {<name>: {"plays": 3}}}
+_ROW_PARENT = re.compile(r"(?:users|members|by_user|watch|requests)(?:_\d+d)?")
+
 SYNTHETIC_USER = re.compile(r"^user-[a-z0-9]+$")
-IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
+_TEMPLATE = re.compile(r"(?:user-)?(?:<[^<>]*>|\$?\{[^{}]*\}|\$\w+|%[sd])")
+_OPERATOR = "quadstronaut"
+
+IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
+# Plex host names carry the address with dashes: <a-b-c-d>.<hash>.plex.direct
+_DASHED_IPV4 = re.compile(r"(?<![\w-])(?:\d{1,3}-){3}\d{1,3}(?=\.[^\s/\"']*plex\.direct)",
+                          re.IGNORECASE)
+_VERSION_BEFORE = re.compile(r"(?:\bversion\b[^\n]{0,30}|(?<![A-Za-z])v)$", re.IGNORECASE)
+# Public by the numbers, but they name nobody: Google's resolver and the
+# counting placeholder. Tests of the log masker need one that is global.
+_NOBODY = frozenset({"8.8.8.8", "1.2.3.4"})
+
+_KEY_CHARS = r"[A-Za-z_]\w*"
+# `"user": "x"`, `user="x"`, `row["user"] == 'x'`, `"user" to "x"`. Only quoted
+# values: a bare word in code is a variable or a type.
+_PAIR = re.compile(
+    r"(?<![\w$-])[\"'`]?(?P<key>" + _KEY_CHARS + r")[\"'`]?\]?\s*(?::|=>|={1,3}|\bto\b)"
+    r"(?:\s*(?:\"(?P<a>[^\"\n]*)\"|'(?P<b>[^'\n]*)'|`(?P<c>[^`\n]*)`))?")
+# One line of YAML, INI or .env, where a value needs no quotes.
+_SETTING = re.compile(
+    r"^(?P<indent>\s*)(?P<dash>-\s+)?[\"']?(?P<key>" + _KEY_CHARS + r")[\"']?\s*"
+    r"(?P<sep>[:=])\s*(?P<value>[^\s#].*?)?\s*(?P<end>[,;]?)\s*$")
+_QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'")
+_CODE = (".py", ".kt", ".kts", ".ts", ".js", ".cjs", ".mjs", ".svelte", ".sh", ".ps1", ".bat")
+_TYPE_WORD = re.compile(r"(?:str|string|int|number|bool|any|none|null|optional|undefined)\b",
+                        re.IGNORECASE)
+_ELEMENT = re.compile(r"<(?P<key>" + _KEY_CHARS + r")>(?P<value>[^<>\n]*)</(?P=key)>")
+_TAG = re.compile(r"<[A-Za-z][^<>]*>")
+_NUMBER = re.compile(r"[\"']?\d+(?:\.\d+)?[\"']?")
+_ROW_MAX = 600        # longer than any one row; a function body is not a row
+
+
+def _is_real_name(value, allow_operator=True):
+    """False for what may stand in a public file in a name's place."""
+    value = value.strip()
+    if not value or SYNTHETIC_USER.match(value) or _TEMPLATE.fullmatch(value):
+        return False
+    if EMAIL.fullmatch(value):
+        return False          # the address test above judges it
+    return not (allow_operator and value.lower() == _OPERATOR)
 
 
 def _public_ips(s):
     for m in IPV4.finditer(s):
         try:
             if ipaddress.IPv4Address(m.group(0)).is_global:
-                yield m.group(0)
+                yield m
         except ipaddress.AddressValueError:
             continue          # 999.1.2.3 etc: not an address at all
 
 
-def json_pii_findings(text, jsonl=False):
-    """Return ["<json path>: <what>", ...] for one JSON (or JSONL) document."""
-    findings = []
-
-    def walk(node, path):
-        if isinstance(node, dict):
-            user = node.get("user")
-            if (isinstance(user, str) and _ACTIVITY_KEYS & node.keys()
-                    and not SYNTHETIC_USER.match(user)):
-                findings.append("%s: non-synthetic user in an activity row" % path)
-            for k, v in node.items():
-                walk(v, "%s.%s" % (path, k))
-        elif isinstance(node, list):
-            for i, v in enumerate(node):
-                walk(v, "%s[%d]" % (path, i))
-        elif isinstance(node, str) and any(_public_ips(node)):
-            findings.append("%s: public IPv4" % path)
-
-    chunks = text.splitlines() if jsonl else [text]
-    for n, chunk in enumerate(chunks, 1):
-        if not chunk.strip():
+def _row_findings(pairs, allow_operator=True):
+    """What is wrong with one row, given as (key, value or None) pairs."""
+    usage = any(k in _USAGE_KEYS for k, _ in pairs)
+    for key, value in pairs:
+        if not isinstance(value, str) or not _is_real_name(value, allow_operator):
             continue
-        where = "line %d $" % n if jsonl else "$"
+        if key in _ALWAYS_NAME_KEYS:
+            yield "non-synthetic name in a member field"
+        elif usage and key in _NAME_KEYS:
+            yield "non-synthetic user in an activity row"
+
+
+# -- Pass 1: parsed files ---------------------------------------------------
+
+def _path_key(key):
+    """A key can itself be a name or an address, so only known ones are shown."""
+    known = key in _NAME_KEYS | _ALWAYS_NAME_KEYS | _USAGE_KEYS or _ROW_PARENT.fullmatch(key)
+    return key if known else "*"
+
+
+def _walk(node, path, is_json, parent=""):
+    if isinstance(node, dict):
+        pairs = [(str(k), v) for k, v in node.items()]
+        for what in _row_findings(pairs, allow_operator=not is_json):
+            yield "%s: %s" % (path, what)
+        for key, value in pairs:
+            if (_ROW_PARENT.fullmatch(parent) and isinstance(value, dict)
+                    and _USAGE_KEYS & {str(k) for k in value} and _is_real_name(key)):
+                yield "%s.*: non-synthetic name as a key" % path
+            yield from _walk(value, "%s.%s" % (path, _path_key(key)), is_json, key)
+    elif isinstance(node, list):
+        for i, value in enumerate(node):
+            yield from _walk(value, "%s[%d]" % (path, i), is_json)
+    elif is_json and isinstance(node, str) and any(_public_ips(node)):
+        yield "%s: public IPv4" % path
+
+
+def _element(e):
+    """An XML element as a dict: attributes and simple children are its keys."""
+    row, nested = dict(e.attrib), []
+    for child in e:
+        if len(child) or child.attrib:
+            nested.append(_element(child))
+        else:
+            row[child.tag.rsplit("}", 1)[-1]] = child.text or ""
+    return {**row, " nested": nested}
+
+
+def _table_findings(rows, where):
+    """`rows` is [(line number, [cell, ...]), ...], the first one the header."""
+    if not rows:
+        return
+    header = [c.strip(" *_`").replace(" ", "_") for c in rows[0][1]]
+    usage = any(_USAGE_KEYS & {c.lower(), *c.lower().split("_")} for c in header)
+    always = {k.lower() for k in _ALWAYS_NAME_KEYS}
+    for i, cell in enumerate(header):
+        if cell.lower() in always or (usage and cell.lower() in _NAME_KEYS):
+            for n, cells in rows[1:]:
+                value = cells[i].strip(" *`") if i < len(cells) else ""
+                if re.search(r"\w", value) and _is_real_name(value):
+                    yield "%s %d: non-synthetic name in a table" % (where, n)
+
+
+def _parsed_findings(rel, text):
+    kind = rel.rsplit(".", 1)[-1].lower()
+    if kind == "json":
+        yield from _walk(json.loads(text), "$", True)
+    elif kind in ("yaml", "yml"):
+        for doc in yaml.safe_load_all(text):
+            yield from _walk(doc, "$", False)
+    elif kind == "toml":
+        yield from _walk(tomllib.loads(text), "$", False)
+    elif kind in ("xml", "svg"):
+        yield from _walk(_element(ElementTree.fromstring(text)), "$", False)
+    elif kind in ("csv", "tsv"):
+        table = csv.reader(io.StringIO(text), delimiter="\t" if kind == "tsv" else ",")
+        yield from _table_findings(list(enumerate(table, 1)), "row")
+
+
+# -- Pass 2: plain text -----------------------------------------------------
+
+def _objects(text):
+    """Yield (start, own text) for each {...} and (...), nested ones emptied."""
+    stack = []
+    for m in re.finditer(r"[{}()]", text):
+        if m.group() in "{(":
+            stack.append((m.start(), m.group(), []))
+        elif stack and stack[-1][1] == {"}": "{", ")": "("}[m.group()]:
+            start, _, inner = stack.pop()
+            own, pos = [], start + 1
+            for a, b in inner:
+                own += text[pos:a], text[a], text[b - 1]
+                pos = b
+            own.append(text[pos:m.start()])
+            yield start, "".join(own)
+            if stack:
+                stack[-1][2].append((start, m.end()))
+
+
+def _pairs(s):
+    for m in _PAIR.finditer(s):
+        yield m.group("key"), next((v for v in m.group("a", "b", "c") if v is not None), None)
+
+
+def _key_before(text, pos):
+    """(key, whether it was quoted) of the object that opens at `pos`."""
+    m = re.search(r"([\"'`]?)([^\"'`\n{}(),]{1,60})\1\s*(?::|=>?|\bto\b)\s*$",
+                  text[max(0, pos - 90):pos])
+    return (m.group(2).strip(), bool(m.group(1))) if m else ("", False)
+
+
+def _text_findings(rel, text):
+    # Escaped JSON inside a string literal reads the same once the backslashes
+    # before quotes are gone. No newline is touched, so line numbers hold.
+    text = text.replace('\\"', '"')
+
+    def at(pos, what):
+        return "line %d: %s" % (_line(text, pos), what)
+
+    opens = []
+    for start, own in _objects(text):
+        if len(own) > _ROW_MAX:
+            continue
+        pairs = list(_pairs(own))
+        for what in _row_findings(pairs):
+            yield at(start, what)
+        if text[start] == "{" and _USAGE_KEYS & {k for k, _ in pairs}:
+            opens.append(start)
+    for start in opens:
+        # The object around this one, by counting braces back.
+        depth, pos = 0, start - 1
+        while pos >= 0 and start - pos < 20 * _ROW_MAX:
+            depth += {"}": 1, "{": -1}.get(text[pos], 0)
+            if depth < 0:
+                break
+            pos -= 1
+        if depth < 0 and _ROW_PARENT.fullmatch(_key_before(text, pos)[0]):
+            name, quoted = _key_before(text, start)
+            # A bare key is a variable in Python and a literal in JavaScript.
+            if _is_real_name(name) and (quoted or not rel.endswith(".py")):
+                yield at(start, "non-synthetic name as a key")
+
+    for m in _TAG.finditer(text):
+        for what in _row_findings(list(_pairs(m.group()))):
+            yield at(m.start(), what)
+    # These fields need no usage beside them, so they need no object either.
+    for rx, groups in ((_PAIR, ("a", "b", "c")), (_ELEMENT, ("value",))):
+        for m in rx.finditer(text):
+            value = next((v for v in m.group(*groups, groups[0]) if v is not None), None)
+            for what in _row_findings([(m.group("key"), value)]):
+                yield at(m.start(), what)
+
+    yield from _line_findings(rel, text)
+
+    for m in _public_ips(text):
+        before = text[max(0, m.start() - 45):m.start()]
+        if m.group() not in _NOBODY and not _VERSION_BEFORE.search(before):
+            yield at(m.start(), "public IPv4")
+    for m in _DASHED_IPV4.finditer(text):
+        dotted = m.group().replace("-", ".")
+        if dotted not in _NOBODY and any(_public_ips(dotted)):
+            yield at(m.start(), "public IPv4")
+
+
+def _setting_value(m, in_code):
+    """The literal on a `key: value` line, or None for an expression or a type."""
+    value = m.group("value") or ""
+    if _QUOTED.fullmatch(value):
+        return value[1:-1]
+    if _NUMBER.fullmatch(value) or not value:
+        return value
+    # A bare word. In code it is a variable or a type, unless the line is YAML
+    # inside a string -- and then only a full activity row is clear enough.
+    if m.group("end") or re.search(r"[()\[\]{}\"'|]", value) and not _TEMPLATE.fullmatch(value):
+        return None
+    if in_code and (m.group("sep") == "=" or m.group("key") in _ALWAYS_NAME_KEYS):
+        return None
+    return None if _TYPE_WORD.match(value) else value
+
+
+def _line_findings(rel, text):
+    """Markdown tables, and runs of `key: value` lines."""
+    in_code = rel.lower().endswith(_CODE)
+    table, run = [], []
+
+    def flush_run():
+        pairs = [(k, v) for _, _, k, v in run
+                 if k not in _USAGE_KEYS or _NUMBER.fullmatch(v or "")]
+        for what in _row_findings(pairs):
+            yield "line %d: %s" % (run[0][0], what)
+
+    for n, line in enumerate(text.splitlines() + [""], 1):
+        if line.lstrip().startswith("|"):
+            table.append((n, line.strip().strip("|").split("|")))
+        elif table:
+            yield from _table_findings(table, "line")
+            table = []
+        m = _SETTING.match(line)
+        indent = len(m.group("indent") + (m.group("dash") or "")) if m else -1
+        if run and (not m or m.group("dash") or indent != run[0][1]):
+            yield from flush_run()
+            run = []
+        if m:
+            run.append((n, indent, m.group("key"), _setting_value(m, in_code)))
+
+
+def pii_findings(rel, text):
+    """Return ["<line or path>: <what>", ...] for one file. Never the value."""
+    found = []
+    if rel.lower().endswith(".jsonl"):
+        parts = [("line %d " % n, "x.json", row)
+                 for n, row in enumerate(text.splitlines(), 1) if row.strip()]
+    else:
+        parts = [("", rel, text)]
+    for prefix, name, part in parts:
         try:
-            walk(json.loads(chunk), where)
-        except ValueError:
-            # Deliberately-malformed fixtures still get the IP check, raw.
-            if any(_public_ips(chunk)):
-                findings.append("%s: public IPv4 (unparsed text)" % where)
-    return findings
+            found += [prefix + f for f in _parsed_findings(name, part)]
+        except (ValueError, yaml.YAMLError, ElementTree.ParseError, csv.Error, RecursionError):
+            pass              # broken on purpose, or a template: pass 2 reads it
+    return found + list(_text_findings(rel, text))
 
 
-def test_no_member_activity_or_public_ips_in_json_fixtures(tracked):
-    offenders = []
-    for rel, text in tracked:
-        rel = rel.replace("\\", "/")
-        if rel.endswith((".json", ".jsonl")):
-            offenders += ["%s -> %s" % (rel, f)
-                          for f in json_pii_findings(text, jsonl=rel.endswith(".jsonl"))]
+def test_no_member_names_or_public_ips_in_tracked_files(tracked):
+    offenders = ["%s -> %s" % (rel, f) for rel, text in tracked
+                 for f in pii_findings(rel, text)]
     assert not offenders, (
-        "member activity or a public IP in tracked JSON:\n  "
+        "member name or public IP in tracked files:\n  "
         + "\n  ".join(sorted(set(offenders))[:20])
-        + "\n\nFixtures keep the live SHAPE with synthetic values: users "
+        + "\n\nKeep the live SHAPE with synthetic values: users "
           "user-a/user-b/..., IPs from 203.0.113.0/24.")
 
 
-def test_json_fixture_guard_actually_catches_something():
-    """Non-vacuity, on a document shaped like the leaked status capture."""
-    leaked = json.dumps({
-        "top5": {"watch_30d": [{"user": "Some" "Member", "hours": 9.1, "plays": 3}],
-                 "requests_30d": [{"user": "another" "_member", "count": 4}]},
-        "kuma": {"red": [{"msg": "PING host (" + "8.8" + ".4.4) 56(84) bytes"}]},
-    })
-    found = json_pii_findings(leaked)
-    assert any("watch_30d[0]" in f for f in found), found
-    assert any("requests_30d[0]" in f for f in found), found
-    assert any("public IPv4" in f for f in found), found
-    assert "Member" not in "".join(found)      # paths only, never the value
+# Invented, and joined at run time so this file passes its own check. Samples
+# take the name through %s for the same reason.
+_NAME = "zed" "quill" "77"
+_ADDR = "93.184" ".216.34"
+_DASHED = _ADDR.replace(".", "-")
 
-    clean = json.dumps({
-        "top5": {"watch_30d": [{"user": "user-a", "hours": 9.1, "plays": 3}]},
-        "kuma": {"red": [{"msg": "PING node1.example.com (203.0.113.10)"}]},
-        "provision": {"host": "seedbox.example.com", "user": "quadstronaut"},
-        "versions": "2.6.5.5623 and 10.0.0.1 and 127.0.0.1",
-    })
-    assert json_pii_findings(clean) == []
-    assert json_pii_findings('{"broken": "1.1' + '.1.1"', jsonl=False)
-    assert json_pii_findings('{"user": "x", "count": 1}\n{"user": "user-b", "count": 2}',
-                             jsonl=True) == ["line 1 $: non-synthetic user in an activity row"]
+ROWS = {
+    "json": ("a.json", '{"watch_30d": [{"user": "%s", "hours": 9.1, "plays": 3}]}'),
+    "jsonl": ("a.jsonl", '{"ok": 1}\n{"user": "%s", "count": 4}'),
+    "yaml": ("a.yaml", "top:\n  - user: %s\n    hours: 9.1\n    plays: 3\n"),
+    "yml flow": ("a.yml", "top: [{username: %s, count: 4}]\n"),
+    "yaml, second document": ("a.yaml", "a: 1\n---\nuser: %s\nplays: 3\n"),
+    "yaml that does not parse": ("a.yaml", "bad: [\n- user: %s\n  plays: 3\n"),
+    "toml": ("a.toml", '[[top]]\nuser = "%s"\nplays = 3\n'),
+    "xml attributes": ("a.xml", '<r><row user="%s" total_plays="3"/></r>'),
+    "xml elements": ("a.xml", "<r><row><username>%s</username><count>3</count></row></r>"),
+    "csv": ("a.csv", "date,user,plays\n2026-01-01,%s,3\n"),
+    "tsv": ("a.tsv", "user\tplays\n%s\t3\n"),
+    "conf": ("a.conf", "[top]\nuser = %s\nplays = 3\n"),
+    "markdown table": ("a.md", "| User | Watch hours |\n|---|---|\n| `%s` | 9.1 |\n"),
+    "markdown yaml": ("a.md", "```yaml\n- user: %s\n  hours: 9.1\n```\n"),
+    "markdown json": ("a.md", '```\n{"user": "%s",\n "count": 4}\n```\n'),
+    "python dict": ("a.py", 'ROW = {"user": "%s", "meta": {"a": 1}, "hours": 9}\n'),
+    "yaml in python": ("a.py", 'DOC = """\n- user: %s\n  hours: 9\n"""\n'),
+    "python call": ("a.py", "row = Row(user='%s', plays=3)\n"),
+    "kotlin string": ("a.kt", 'val s = "{\\"user\\": \\"%s\\", \\"count\\": 4}"\n'),
+    "kotlin map": ("a.kt", 'mapOf("user" to "%s", "plays" to 3)\n'),
+    "typescript": ("a.ts", "const r = { user: '%s', hours: 9 };\n"),
+    "shell heredoc": ("a.sh", 'cat <<E\n{"user":"%s","plays":3}\nE\n'),
+    "html": ("a.html", '<li user="%s" plays="3">x</li>\n'),
+    "name as a key, typescript": ("a.ts", "const d = { members: { %s: { plays: 3 } } };\n"),
+    "no ending": ("Caddyfile", '{"user": "%s", "plays": 3}\n'),
+    "name as a key, json": ("a.json", '{"by_user": {"%s": {"plays": 3}}}'),
+    "name as a key, yaml": ("a.yaml", "watch_30d:\n  %s:\n    hours: 9\n"),
+    "name as a key, python": ("a.py", 'D = {"users": {"user-a": {"plays": 1}, "%s": {"plays": 3}}}\n'),
+}
+FIELDS = {
+    "json": ("a.json", '{"%(key)s": "%(name)s"}'),
+    "yaml": ("a.yaml", "%(key)s: %(name)s\n"),
+    "csv": ("a.csv", "id,%(key)s\n7,%(name)s\n"),
+    "xml in a document": ("a.md", "<%(key)s>%(name)s</%(key)s>\n"),
+    "python": ("a.py", 'assert row["%(key)s"] == "%(name)s"\n'),
+    "kotlin": ("a.kt", 'val x = Row(%(key)s = "%(name)s")\n'),
+}
+
+
+@pytest.mark.parametrize("rel,sample", ROWS.values(), ids=ROWS)
+def test_an_activity_row_is_found_in_every_file_kind(rel, sample):
+    found = pii_findings(rel, sample.replace("%s", _NAME))
+    assert found, "missed"
+    assert _NAME not in "".join(found)
+    assert pii_findings(rel, sample.replace("%s", "user-b")) == []
+
+
+@pytest.mark.parametrize("key", sorted(_ALWAYS_NAME_KEYS))
+@pytest.mark.parametrize("rel,sample", FIELDS.values(), ids=FIELDS)
+def test_a_member_field_is_found_without_usage_beside_it(rel, sample, key):
+    found = pii_findings(rel, sample % {"key": key, "name": _NAME})
+    assert found, "missed"
+    assert _NAME not in "".join(found)
+    for fine in ("user-b", "<name>", "{name}", "", "a@example.com"):
+        assert pii_findings(rel, sample % {"key": key, "name": fine}) == [], fine
+
+
+@pytest.mark.parametrize("rel", ["a.json", "a.yaml", "a.toml", "a.md", "a.py", "a.kt",
+                                 "a.conf", "a.sh", "Caddyfile"])
+def test_a_public_address_is_found_in_every_file_kind(rel):
+    for bad in (_ADDR, "https://%s.abc123.plex.direct:32400" % _DASHED, "Host %s." % _ADDR):
+        found = pii_findings(rel, 'addr = "%s"\n' % bad)
+        assert found, "missed"
+        assert _ADDR not in "".join(found) and _DASHED not in "".join(found)
+    for fine in ("203.0.113.10", "10.0.0.1", "127.0.0.1", "8.8.8.8", "v2.6.5.56",
+                 "Version 2.3.1.4", "2.6.5.5623", "203-0-113-10.abc123.plex.direct"):
+        assert pii_findings(rel, 'addr = "%s"\n' % fine) == [], fine
+
+
+def test_a_name_or_address_in_a_json_path_is_not_printed():
+    doc = json.dumps({"by_user": {_NAME: {"plays": 3, "last": _ADDR}},
+                      _ADDR: {"user": _NAME, "count": 1}})
+    found = pii_findings("a.json", doc)
+    assert any(f.startswith("$.by_user.*: ") for f in found), found
+    assert any(f.startswith("$.*: ") for f in found), found
+    assert _NAME not in "".join(found) and _ADDR not in "".join(found)
+
+
+def test_ordinary_code_and_settings_are_not_findings():
+    for rel, text in (
+            ("a.py", 'run(["systemctl", "--user", "show"])\ncount = 3\n'),
+            ("a.py", "class Row:\n    user: str\n    count: int\n"),
+            ("a.py", 'row = {\n    "requested_by": who,\n    "count": 3,\n}\n'),
+            ("a.sh", "user=$1\ncount=0\n"),
+            ("a.py", "user = name\ncount = 0\n"),
+            ("a.md", 'row = {\n    "requested_by": (r.get("requestedBy") or {}).get("email"),\n}\n'),
+            ("a.md", "displayName: string;\nfriendly_name: str\n"),
+            ("a.ts", "type Row = { user: string; count: number };\n"),
+            ("a.yaml", "provision:\n  host: seedbox.example.com\n  user: deploy\n"),
+            ("a.py", 'server = {"displayname": "Frugal", "username": rd("u")}\n'),
+            ("a.md", "| Service | Count |\n|---|---|\n| sonarr | 3 |\n"),
+            ("a.json", '{"users": {"count": 3}}')):
+        assert pii_findings(rel, text) == [], text
+
+
+def test_the_operators_account_passes_except_in_a_json_activity_row():
+    row = '{"user": "quadstronaut", "plays": 3}'
+    assert pii_findings("a.py", "ROW = %s\n" % row) == []
+    assert pii_findings("a.json", row) == ["$: non-synthetic user in an activity row"]
+
+
+@pytest.mark.parametrize("check,leak", [
+    (test_no_personal_email_addresses_are_committed, _NAME + "@" + _MAIL),
+    (test_no_real_seedbox_hostnames_are_committed, "%s.%s.%s" % (_NAME, _BOX, _TLD)),
+    (test_no_member_names_or_public_ips_in_tracked_files, '{"user": "%s", "plays": 3}' % _NAME),
+], ids=["email", "hostname", "name"])
+def test_a_failing_check_prints_the_place_and_not_the_value(check, leak):
+    with pytest.raises(AssertionError) as err:
+        check(_Files([("docs/x.md", "one\n%s\n" % leak)]))
+    assert "docs/x.md" in str(err.value) and "line 2" in str(err.value)
+    assert _NAME not in str(err.value) and _BOX not in str(err.value)
+    assert _NAME not in repr(_Files([("docs/x.md", leak)]))
 
 
 def test_the_guard_scans_its_own_source():
