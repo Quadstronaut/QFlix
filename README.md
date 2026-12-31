@@ -9,7 +9,6 @@
 _One operator. One manifest. One maintenance window. Everything else is wires._
 
 <p>
-  <a href="scripts/smoke-test.sh"><img alt="Smoke" src="https://img.shields.io/badge/smoke-54%2F54_pass-ff8c42?style=for-the-badge&labelColor=0a1628"></a>
   <a href="manifest/apps.yaml"><img alt="Manifest" src="https://img.shields.io/badge/manifest-30_apps-7dd3fc?style=for-the-badge&labelColor=0a1628"></a>
   <a href="#operator-visibility"><img alt="Kuma" src="https://img.shields.io/badge/Kuma-87%2F87_up-d4af37?style=for-the-badge&labelColor=0a1628"></a>
   <a href="#required-apps"><img alt="Plex primary" src="https://img.shields.io/badge/Plex-primary-e5a00d?style=for-the-badge&labelColor=0a1628&logo=plex&logoColor=e5a00d"></a>
@@ -40,11 +39,11 @@ _One operator. One manifest. One maintenance window. Everything else is wires._
 | Surface | Count | State |
 |---|---:|---|
 | Apps in manifest (`manifest/apps.yaml`) | **30** | 1 UCC · 18 systemd · 10 cron · 1 library (FlareSolverr retired 2026-10-11) |
-| End-to-end canaries (`manifest/apps.yaml` `canaries:`) | **44** | movie · anime · mobile-ux · qbit-stall · sab-stall · bazarr-ingest · tdarr-pause-integrity · stream-cap-liveness · cron-liveness · unstick-rate · vlogs-stall · kometa-libraries · stale-log-watchdog · kometa-deploy-drift · prowlarr-indexer-health · prowlarr-app-sync · hardlink-integrity · library-container-sanity · plex-transcoder · plex-playback · plex-unmatched · plex-intro-markers · tautulli-plex-link · quota · newsletter-digest · thread-ceiling · tdarr-scanner · tdarr-healthcheck · tdarr-transcode-stall · ucc-gate-stuck · dash-asset-integrity · timer-liveness · deploy-drift · rea-liveness · arr-plex-parity · prowlarr-proxy-link-fatal · plex-decision-stable-file · seerr-arr-parity · vlogs-time-integrity · seerr-commit-tag · tdarr-loopback-bind · kuma-push-stall |
-| Kuma push monitors (manitoba-owned) | **87** | 30 manifest apps + 44 canaries + 1 pusher self-heartbeat + 1 fleet-aggregate + 1 "QFlix Reaper" + 1 "QFlix Audio Disposition" + 1 "qflix-anime-janitor" + 1 "QFlix Torrent Janitor" + 1 "QFlix Unknown Codec Stream" + 1 "QFlix Poster Janitor" + 1 "QFlix Collect" + 1 "QFlix Audit Regime" + 1 "QFlix Audit Live" + 1 "QFlix Entitlement Gate" + 1 "QFlix Page Fixer". ("34 canaries" here read stale against the **35** on the row above until 2026-08-24 — the guard only enforces the bolded total, so the breakdown drifted unseen.) "QFlix Poster Janitor" (declared 2026-08-24) is the newest and is `manifest_only` until `bootstrap-kuma-monitors.py` next runs on the box. 0 external: "QFlix Collect" was reclassified manitoba-owned on 2026-07-29 because the collector moved off the workstation onto the box on 2026-07-09, so the drift audit and `bootstrap-kuma-monitors.py` now treat it as mandatory. Its Kuma name still reads "(workstation)" — cosmetic only; renaming needs a coordinated live change. **All 74 are live** as of 2026-08-16: `manitoba-maint kuma audit` reported `manifest 78 / kuma 78 / matched 78, no drift` on 2026-08-08; the books stack was decommissioned 2026-08-16 and its four monitors deleted, taking both sides to 74. The three canary monitors declared 2026-08-03 ("Canary Prowlarr App Sync", "Canary Plex Unmatched", "Canary REA Liveness") were created by `bootstrap-kuma-monitors.py` on a subsequent deploy, as was "Canary Bazarr Ingest" (2026-08-06) — see [docs/audit-regime.md](docs/audit-regime.md). A freshly created monitor is born BOTH tokenless and mute, and both halves are repaired in the same bootstrap run: Bazarr Ingest came up `+ channels [1, 2] (was NONE)` and needed its push token captured by a live `getMonitor` round trip before the install smoke would pass (63/63). "Canary Seerr Arr Parity" (declared 2026-09-13, the Seerr/*arr cross-system reconciliation gap — spec section 4) is the newest and is `manifest_only` until `bootstrap-kuma-monitors.py` next runs on the box - a true finding while it lasts, not drift noise, and it is born BOTH mute and tokenless until that run reconciles both halves. |
-| Cron + systemd timers | **72** _(timer files on the box, counted 2026-12-30 with the command in [Repo layout](#repo-layout), with the page fixer's timer. Older count, 63 on 2026-08-07 via `systemctl --user list-timers` — 46 tracked in `scripts/maint/systemd/` plus the 7 installer-generated units now declared in `manifest/jobs.yaml` via `unit:`, plus the 2 canary timers added 2026-08-07, plus `manitoba-maint-poster-janitor.timer` added 2026-08-24, plus `manitoba-maint-canary-arr-plex-parity.timer` added 2026-08-26, plus `manitoba-maint-canary-prowlarr-proxy-link-fatal.timer` added 2026-09-10, plus `manitoba-maint-canary-plex-decision-stable-file.timer` added 2026-09-12, plus `manitoba-maint-canary-seerr-arr-parity.timer` added 2026-09-13, plus `manitoba-maint-canary-seerr-commit-tag.timer` added 2026-10-20 (QFLX-58). `timer-liveness` asserts every declared one is loaded+active+scheduled: 54/54 at last run, 60 once stream-cap-liveness, poster-janitor, arr-plex-parity, prowlarr-proxy-link-fatal, plex-decision-stable-file and seerr-arr-parity deploy.)_ | window-aware (Mon 11–15 UTC drain) |
+| End-to-end canaries (`manifest/apps.yaml` `canaries:`) | **44** | one script each, listed and explained in [`scripts/canaries/README.md`](scripts/canaries/README.md) |
+| Kuma push monitors (manitoba-owned) | **87** | 30 manifest apps, 44 canaries and 13 self-pushing jobs (pusher, fleet total, reaper, janitors, collector, audits, access gate, page fixer). Check the live set with `manitoba-maint kuma audit` |
+| Cron + systemd timers | **72** _(timer files on the box, counted 2026-12-30 with the command in [Repo layout](#repo-layout))_ | the Monday window is 11:00–15:00 UTC |
 | pytest suite (`tests/unit/`) | **4500+** | pure-Python, no SSH |
-| Notification channels | **1** | Discord webhook + operator @ping on error/critical |
+| Notification channels | **1** | Discord webhook. Only member-facing faults page (with an operator @ping); everything else goes into a weekly summary |
 
 > [!NOTE]
 > The string `seedbox.example.com` is the **sanitized** form for the public repo. Operator-local clones substitute the real FQDN from `secrets/seedbox.host` (and `secrets/seedbox.ssh-host` when the SSH host differs from the public HTTPS host — typical on shared Ultra.cc where SSH lands on the shared box but HTTPS lands on the operator slot).
@@ -57,7 +56,7 @@ The kickoff defines a non-negotiable core. Every other app exists to feed, obser
 
 | Role | App | Why it's load-bearing |
 |---|---|---|
-| 🟠 Media server | **Plex** | Canonical (Jellyfin trial concluded 2026-05-10; Plex is the only library users see) |
+| 🟠 Media server | **Plex** | The only library members see |
 | 🟠 User requests | **Seerr** | The user-facing front door — "I want X" + in-item issue reporting |
 | 🟠 Indexers | **Prowlarr** | Single aggregator; *arr stack reads from here, not raw indexers |
 | 🟠 TV | **Sonarr** + **Sonarr2** (anime branch) | One per release-naming convention |
@@ -92,7 +91,7 @@ flowchart LR
     arr[Sonarr · Sonarr2 · Radarr · Radarr2<br/>Prowlarr · Bazarr · Bazarr 2 · qBittorrent]:::seedbox
     requests[Seerr<br/>requests + issue tracking]:::seedbox
     maint[manitoba-maint<br/>pusher · webhook · window · canary-*]:::seedbox
-    comms[Listmonk + qflix-newsletter<br/>Mon 08:00 digest]:::seedbox
+    comms[Listmonk + qflix-newsletter<br/>Mon 15:00 UTC digest]:::seedbox
   end
 
   kuma[(Uptime Kuma<br/>isolated netns · 87 push monitors)]:::kuma
@@ -105,7 +104,7 @@ flowchart LR
   user -->|SSH tunnel · admin only| arr
   maint -->|push every 60s| kuma
   kuma -.->|down event| maint
-  maint -->|escalation| discord
+  maint -->|member-facing faults only| discord
   comms -->|SMTP| friends
 ```
 
@@ -125,8 +124,8 @@ sequenceDiagram
   participant S as Sonarr / Radarr
   participant P as Prowlarr
   participant I as Indexer
-  participant Q as qBittorrent
-  participant FS as Hardlink ~/data/media
+  participant Q as qBittorrent / SABnzbd
+  participant FS as Hardlink ~/media
   participant PX as Plex
   U->>J: request title
   J->>S: /api/v3/command (add + search)
@@ -134,10 +133,10 @@ sequenceDiagram
   P->>I: HTTPS
   I-->>P: torznab/newznab results
   P-->>S: ranked results
-  S->>Q: add torrent
-  Q->>FS: download → /data/torrents/...
-  Q->>S: "Run external program" on completion
-  S->>FS: import (hardlink, not copy)
+  S->>Q: add torrent or NZB
+  Q->>FS: download
+  S->>Q: poll until complete (completed download handling)
+  S->>FS: import (torrents are hardlinked, not copied)
   S->>PX: partial scan via Plex Media Server Connect (native, no script)
   PX-->>U: ready to stream
 ```
@@ -155,7 +154,7 @@ flowchart TB
   classDef weekly fill:#0a1628,stroke:#d4af37,color:#f8fafc
   M[qflix-reaper<br/>daily 45-day per-file retention]:::nightly
   M -->|in Plex more than 45 days| del{eligible?}
-  del -->|caps: 50 items / 30% per lib · audit manifest| fileDel[delete file + Plex item<br/>re-requestable via Seerr]
+  del -->|cap: 50 items per run · audit manifest| fileDel[delete file + Plex item<br/>re-requestable via Seerr]
 
   R[Recyclarr<br/>weekly Sun 04:30]:::weekly --> trash[TRaSH-Guides → *arr quality profiles]
   K[Kometa<br/>daily 03:30]:::weekly --> meta[Plex-meta-manager → collections + posters]
@@ -180,7 +179,8 @@ flowchart LR
   status -->|yes| push1[push UP to Kuma]
   status -->|3× fail| recovery[recovery.trigger_async]
   recovery -->|lifecycle.start ≤3 attempts| status
-  recovery -->|still failing| notify[notify.py<br/>Discord + @operator ping]:::alert
+  recovery -->|still failing, member-facing| notify[notify.py<br/>Discord + @operator ping]:::alert
+  recovery -->|still failing, anything else| weekly[weekly summary]:::probe
   notify -->|a page also starts| fixer[page-fixer.py<br/>Claude · fixed list of actions]:::probe
   fixer -->|complete · operator needed| notify
 
@@ -194,6 +194,8 @@ flowchart LR
   push1 --> K
   K -->|status page| public[/HTTPS /status/public/]
 ```
+
+**Quiet paging:** only the monitors in the `paging:` block of [`manifest/apps.yaml`](manifest/apps.yaml) (the ones a member would notice) page Discord at once. Everything else keeps its Kuma state and auto-heal and is counted in the Monday summary.
 
 Each canary asserts a whole pipeline, not just liveness. Mobile-UX renders the public qflix-dash board and checks HTML size + the `/` → board redirect. Levels `error` and `critical` add the operator user-id from `secrets/discord-operator.id` as a `<@id>` mention in the Discord payload so the operator gets a push notification, not just an embed.
 
@@ -211,7 +213,7 @@ flowchart TB
   classDef proc fill:#0e1d33,stroke:#ff8c42,color:#f8fafc
   classDef out fill:#0e1d33,stroke:#d4af37,color:#f8fafc
 
-  timer[qflix-newsletter.timer<br/>Mon 08:00 — post-maintenance]:::proc
+  timer[qflix-newsletter.timer<br/>Mon 08:00 America/Phoenix, after maintenance]:::proc
   timer --> py[~/.apps/qflix-newsletter/.venv/bin/python -m qflix_newsletter]:::proc
 
   T[Tautulli recently_added · 50 items]:::src --> norm[normalize → RecentItem / CalendarItem]:::proc
@@ -301,6 +303,10 @@ timeline
   2026-08-24 : the flow gated on CODEC, not on playability — 28 already-h264 files were out of policy
             : 12 × High 10 (undecodable on Tizen) + 16 × level >4.1 now gated and converging
             : 3rd unstaged-script hole → invariant test: every scheduled script must ship
+  2026-09-15 : Retention becomes 45 days per file
+  2026-10 : Apps move from provider containers to native user services (Plex stays provider-managed)
+  2026-11-11 : Quiet paging — only member-facing faults page, the rest is weekly
+  2026-12-30 : Page fixer — a page also starts Claude with a fixed list of actions
 ```
 
 ---
@@ -355,7 +361,7 @@ apps:
 
 | Class | Started via | Stopped via | Typical example |
 |---|---|---|---|
-| `ucc` | `app-<slug> start` (UCC wrapper) | `app-<slug> stop` | sonarr, seerr, plex |
+| `ucc` | `app-<slug> start` (UCC wrapper) | `app-<slug> stop` | plex |
 | `systemd` | `systemctl --user start <unit>` | matching `stop` | listmonk, tdarr-server |
 | `cron` | timer fires service (oneshot) | n/a — fires + exits | recyclarr, buildarr, qflix-newsletter |
 | `library` | n/a — no service | n/a | python-plexapi |
@@ -387,14 +393,14 @@ scripts/
   manitoba-tunnel.ps1        # workstation SSH tunnel daemon (gitignored — hardcodes FQDN)
   local-llm/                 # workstation local-LLM helpers (qflix-rea.ps1 — tracked since 2026-09-27)
   local/                     # workstation daemons + MCP server
-    qflix-collect.ps1        # hourly seedbox snapshot → B:\QFlix\data\
-    install-qflix-collect.ps1
+    qflix-collect.ps1        # retired 2026-07-09; the collector is scripts/maint/qflix-collect.py on the box
+    tunnel-lib.ps1           # SSH tunnel watchdog helpers
     qflix-mcp/               # stdio MCP server (qflix_query_logs + 13 more tools)
   mcp/                       # seedbox-side helpers invoked over SSH
     collect.py · logs.py · unstick.py · missing.py · plex.py · app_status.py
 
 apps/
-  heartbeat-android/         # QFlix Heartbeat v2 — operator phone dashboard (Kotlin/Compose)
+  heartbeat-android/         # QFlix Admin — operator phone and tablet app (Kotlin/Compose)
     provision.ps1            # one-shot key/hostkey/config push to the phone
   qflix-dash/                # public home page (SvelteKit)
 
@@ -444,39 +450,40 @@ QFlix runs unattended most of the week. The things worth knowing if you're readi
 
 <a id="notification-channel"></a>
 
-- **Maintenance window — Mon 11:00–15:00 UTC.** The only time the stack is allowed to break itself. Recyclarr syncs TRaSH-Guides, Kometa rebuilds collections, Buildarr reconciles *arr config, and `app-upgrade-all.sh` runs `app-<name> upgrade` for every UCC-managed app sequentially (replaces the prior Playwright clicker on cp.ultra.cc as of 2026-05-13). Auto-heal is paused for the duration so restarts don't race the upgrades. → [FAQ §8](https://quadstronaut.seedbox.example.com/faq/#sec-window)
-- **Self-heal loop.** Outside the window, a pusher probes every app every 60 s and pushes status to Uptime Kuma. After 3 consecutive failures it tries up to 3 restarts (10 s · 30 s · 60 s back-off) before paging on Discord. Most outages resolve inside 2 minutes without the operator touching anything. → [FAQ §10](https://quadstronaut.seedbox.example.com/faq/#sec-monitoring)
+- **Maintenance window — Mon 11:00–15:00 UTC.** The only time the stack is allowed to break itself. The window orchestrator drains queued upgrades of the native apps, then `app-upgrade-all.sh` upgrades the apps the provider still manages (Plex and Uptime Kuma) one at a time, then every app is health-checked. Recyclarr, Kometa and Buildarr run on their own timers (see the [schedule](SPECIFICATION.md#schedule)). Auto-heal is paused for the duration so restarts don't race the upgrades. → [FAQ §8](https://quadstronaut.seedbox.example.com/faq/#sec-window)
+- **Self-heal loop.** Outside the window, a pusher probes every app every 60 s and pushes status to Uptime Kuma. After 3 consecutive failures it tries up to 3 restarts (10 s · 30 s · 60 s back-off) before giving up. It pages Discord only if members would notice; everything else waits for the weekly summary. → [FAQ §10](https://quadstronaut.seedbox.example.com/faq/#sec-monitoring)
 - **🤖 Page fixer.** A page also starts Claude on the box (`scripts/maint/page-fixer.py`, every minute). It gets **one program with a fixed list of actions** (look, restart, search, unstick) and no shell, files or web, plus its own API key and a hard budget: 5 dollars or 25 minutes a job, 20 dollars a day, 100 a month. It posts _job received_, then _complete_ or _operator needed_ in the same channel, and "complete" comes from the monitors, never from Claude. Off switch: `touch ~/.opt/maint/page-fixer/off`. Install: `scripts/configure/350-claude-fixer-install.sh`. → [requirements FR-FIX-01 to 05](REQUIREMENTS.md)
-- **One alert channel.** A single Discord webhook with an operator `@ping` on `error` / `critical` levels (Notifiarr was retired 2026-05-10). → [FAQ §15](https://quadstronaut.seedbox.example.com/faq/#sec-discord)
+- **One alert channel.** A single Discord webhook. Only monitors in the manifest `paging:` block page it, with an operator `@ping` on `error` / `critical`. → [FAQ §15](https://quadstronaut.seedbox.example.com/faq/#sec-discord)
 - **Smoke test.** `scripts/smoke-test.sh` runs ~51 assertions across Prowlarr, *arr↔qBit, hardlinks, app liveness, and the maintenance system. Run after every tracked change. → [FAQ — what does smoke cover](https://quadstronaut.seedbox.example.com/faq/#q-smoke-buckets)
 - **Resource viewer.** `scripts/qflix-top.sh` is an htop-style live view of how much CPU/RAM each QFlix component is using — in ratio to each other **and** to the rest of the shared Ultra.cc box. Runs unprivileged and `hidepid`-safe: "other tenants" is derived as box-total-minus-yours from `/proc/stat` + `/proc/meminfo`, never by snooping foreign processes. Processes are grouped by cgroup, so Plex's server + transcoder + plugins collapse into one line and sonarr/sonarr2 stay distinct. Your share is reported three ways — % of in-use CPU, whole-core equivalent, and % of all 128 cores — so the numbers reconcile instead of fighting each other. `--view app|role|both`, live keys `[a]/[r]/[b]/[+]/[-]/[q]`, or `--once` for a pipe-friendly snapshot. Lives in your seedbox `$HOME`.
-- **QFlix Random Error Audit (REA).** Workstation-side second-opinion audit (`scripts/local-llm/qflix-rea.ps1` — tracked since 2026-09-27; Task Scheduler at `\QFlix-LLM\QFlix Random Error Audit`). **Weekly**, Mondays 12:00 workstation-local (after the 11:00–15:00 UTC Monday maintenance window, to catch what the maintenance broke; hourly retries until midnight until one run lands a verdict), after the SSH tunnel is up, it pulls 14 seedbox log surfaces (*arr logs, systemd journal errors, cron mail spool, maint pipeline, nginx errors, Plex errors, Kuma red-state, SABnzbd, Tdarr, Kometa, config-sync (buildarr/recyclarr/bazarr2), app extras (dash/newsletter/unpackerr), reaper daily log, VictoriaLogs aggregate) in **one SSH call** (widened from 7 to 14 sources 2026-07-25 — see CHANGELOG.md), then hands the consolidated blob to every code-capable Ollama model installed locally (auto-discovered via regex — `qwen3-coder:30b`, `qwen2.5-coder:7b`, `qwen3:8b` today). Models run sequentially, then a finding has to survive **four independent floors** before it reaches Discord — rebuilt 2026-09-02 after a measured 45 pages in 24h of which **2 were real** (operator: *"if I'm getting pinged 40+ times that's just noise, not a useful alert"*). (1) **Noise policy** — 39 enforced classes from `manifest/rea-noise-classes.yaml`, each carrying written evidence and a sibling shape that must still page. (2) **Ownership gate** — REA reads *logs*, which are history, while Kuma and the 44 canaries measure *live state*, so a connection failure whose target port resolves in `secrets/*.port` is held: that target has its own monitor and the page is a duplicate whether the monitor is green (already resolved) or red (already paged). REA's job is the **residue** — faults nothing else can see — and an unmanaged target still pages. (3) **Consensus floor** — findings merge on a collector-anchored *excerpt* key, never on the model-authored `signature` (models re-invent that hourly, so one bazarr line once paged as four), and a finding only one model flagged never pings. (4) **Cross-run page ledger** — a key that already paged stays quiet for 24h, so an unchanged fault cannot page 72 times over its 3-day freshness window; the stamp clears on recovery, making the cooldown per-*outage*. Every floor **fails open**, and every held finding is written to the audit log by rule id and counted on the daily heartbeat — which no longer titles itself "clean" when its only findings were already-paged repeats. **Since 2026-11-11 (QFLX-123) every completed weekly run posts exactly ONE `[WARN]` summary** (orange, operator @ping, never the red `[ALERT]`) to the QFlix alerts channel, clean or not: run time, the window covered (last 8 days = since the previous weekly run, including the Monday maintenance window), the finding count, one line per surviving finding, and `Not paged this week: N - <names>` counted on the box over the same SSH hop from `~/.opt/maint/weekly-events.jsonl` (non-member `notify()` calls, quiet paging #160) plus important DOWN beats on non-Discord monitors read-only from `kuma.db` (the Kuma auto-heal webhook has never delivered a POST, so those edges exist nowhere else) ("unknown" if it cannot be read; the summary still posts). It replaces the hourly-era per-finding page and daily "clean" heartbeat. A failure (Ollama down, SSH, all models no-op) on an attempt that still has an hourly retry is logged, not posted; only the last attempt of the week turns it into that week's one `[WARN]`. Spec: [`docs/superpowers/specs/2026-05-11-qflix-rea-design.md`](docs/superpowers/specs/2026-05-11-qflix-rea-design.md). Install: `scripts/local-llm/qflix-rea.ps1 -Install`. Not wired into Kuma — purely local set of eyes.
+- **QFlix Random Error Audit (REA).** Workstation-side second-opinion audit (`scripts/local-llm/qflix-rea.ps1` — tracked since 2026-09-27; Task Scheduler at `\QFlix-LLM\QFlix Random Error Audit`). **Weekly**, Mondays 12:00 workstation-local (after the 11:00–15:00 UTC Monday maintenance window, to catch what the maintenance broke; hourly retries until midnight until one run lands a verdict), after the SSH tunnel is up, it pulls 14 seedbox log surfaces (*arr logs, systemd journal errors, cron mail spool, maint pipeline, nginx errors, Plex errors, Kuma red-state, SABnzbd, Tdarr, Kometa, config-sync (buildarr/recyclarr/bazarr2), app extras (dash/newsletter/unpackerr), reaper daily log, VictoriaLogs aggregate) in **one SSH call** (widened from 7 to 14 sources 2026-07-25 — see CHANGELOG.md), then hands the consolidated blob to every code-capable Ollama model installed locally (auto-discovered via regex — `qwen3-coder:30b`, `qwen2.5-coder:7b`, `qwen3:8b` today). Models run sequentially, then a finding has to survive **four independent floors** before it reaches Discord — rebuilt 2026-09-02 after a measured 45 pages in 24h of which **2 were real** (operator: *"if I'm getting pinged 40+ times that's just noise, not a useful alert"*). (1) **Noise policy** — the enforced classes in `manifest/rea-noise-classes.yaml`, each carrying written evidence and a sibling shape that must still page. (2) **Ownership gate** — REA reads *logs*, which are history, while Kuma and the 44 canaries measure *live state*, so a connection failure whose target port resolves in `secrets/*.port` is held: that target has its own monitor and the page is a duplicate whether the monitor is green (already resolved) or red (already paged). REA's job is the **residue** — faults nothing else can see — and an unmanaged target still pages. (3) **Consensus floor** — findings merge on a collector-anchored *excerpt* key, never on the model-authored `signature` (models re-invent that hourly, so one bazarr line once paged as four), and a finding only one model flagged never pings. (4) **Cross-run page ledger** — a key that already paged stays quiet for 24h, so an unchanged fault cannot page 72 times over its 3-day freshness window; the stamp clears on recovery, making the cooldown per-*outage*. Every floor **fails open**, and every held finding is written to the audit log by rule id and counted on the daily heartbeat — which no longer titles itself "clean" when its only findings were already-paged repeats. **Since 2026-11-11 (QFLX-123) every completed weekly run posts exactly ONE `[WARN]` summary** (orange, operator @ping, never the red `[ALERT]`) to the QFlix alerts channel, clean or not: run time, the window covered (last 8 days = since the previous weekly run, including the Monday maintenance window), the finding count, one line per surviving finding, and `Not paged this week: N - <names>` counted on the box over the same SSH hop from `~/.opt/maint/weekly-events.jsonl` (non-member `notify()` calls, quiet paging #160) plus important DOWN beats on non-Discord monitors read-only from `kuma.db` (the Kuma auto-heal webhook has never delivered a POST, so those edges exist nowhere else) ("unknown" if it cannot be read; the summary still posts). It replaces the hourly-era per-finding page and daily "clean" heartbeat. A failure (Ollama down, SSH, all models no-op) on an attempt that still has an hourly retry is logged, not posted; only the last attempt of the week turns it into that week's one `[WARN]`. Spec: [`docs/superpowers/specs/2026-05-11-qflix-rea-design.md`](docs/superpowers/specs/2026-05-11-qflix-rea-design.md). Install: `scripts/local-llm/qflix-rea.ps1 -Install`. Not wired into Kuma — purely local set of eyes.
 - **Log aggregation — VictoriaLogs on the seedbox.** Single Linux binary at `~/.apps/vlogs/bin/victoria-logs-prod`, storing 90 d of every managed app's logs at `~/.apps/vlogs/data/` (<512 MB RAM, indexed). Three user-systemd units: `victorialogs.service` (long-running server, bound loopback-only on `secrets/vlogs.port`), `qflix-vlogs-ingest.timer` (every 5 min, imports `scripts/mcp/logs.py` in-process and POSTs JSON-lines to `127.0.0.1:<vlogs.port>/insert/jsonline`), and `manitoba-maint-canary-vlogs-stall.timer` (every 15 min, detects server down or zero-ingest stalls). The MCP server (`scripts/local/qflix-mcp/qflix_mcp.py`) exposes two reads: `qflix_get_logs` (live SSH pull, narrow window) and `qflix_query_logs` (LogsQL against the persistent index via SSH-exec'd curl — e.g. `level:Error AND app:radarr`). Install: `scripts/configure/80-vlogs-install.sh`. Kuma monitors: `VictoriaLogs`, `Qflix VLogs Ingest`, `Canary VLogs Stall`. UI from workstation: `ssh -L $PORT:127.0.0.1:$PORT $SEEDBOX -N`, then `http://127.0.0.1:$PORT/select/vmui/`. Moved off the workstation 2026-05-14 to satisfy the autonomy mandate (workstation off ≠ logs lost).
-- **📱 QFlix Heartbeat (phone).** Read-only Android dashboard on the operator's Pixel 6 (`apps/heartbeat-android/`, Kotlin/Compose, dark M3). One pull-to-refresh = one SSH exec of `scripts/mcp/app_status.py` over a dedicated ed25519 key whose `authorized_keys` entry is pinned to `command="…app_status.py",restrict` — the key **cannot** run anything else. Shows: disk/bandwidth quota bars (bandwidth is %-only — Ultra.cc exposes no GB figures), Kuma up/down + red details, live streams∶users fraction (fractional ⇒ multi-streamers), top-5 requesters + watch time (30 d), qBit/SAB queues + stuck items + recent auto-unsticks, and a derived alert banner (disk ≥80/90%, bandwidth low, Kuma reds, auto-heal failures, stuck >0). Install: `bash scripts/configure/74-heartbeat-status-install.sh` then `apps/heartbeat-android/provision.ps1` (moves the private key to the phone and deletes the box copy). Spec: [`docs/superpowers/specs/2026-07-15-heartbeat-android-design.md`](docs/superpowers/specs/2026-07-15-heartbeat-android-design.md).
-- **Missing-content sweep + quality fallback.** `qflix-missing-search.timer` (daily 07:00) runs `arr-housekeeping.py` in Find-Missing mode across Sonarr/Sonarr2/Radarr/Radarr2 and re-searches anything the *arr stack has not downloaded. `qflix-quality-fallback.timer` (daily 07:30, 30 min after the sweep) runs `scripts/mcp/quality_fallback.py`: a movie still missing after 5 days gets demoted to a looser quality profile so *something* lands; day 10 loosens further; day 15 parks the item and pages the operator. Any successful grab at any fallback stage restores the original quality profile so the upgrader can improve it later. CAM/telesync/workprint are hard-banned in all profiles. TV gets no quality loosening: a day-5 Discord heads-up, then at day 30 the episode backs off (unmonitored, re-searched automatically at 14/28/56/112 days, never given up). Both timers are manifest cron entries with Kuma monitors.
+- **📱 QFlix Admin (phone and tablet).** Android app in `apps/heartbeat-android/` (Kotlin/Compose). It shows quota, Kuma state, queues and stuck items, and can start, stop and restart apps, search and unstick. Each device has its own SSH key, forced to one program: `scripts/mcp/dispatch.py`. That program holds the whole list of actions and returns no Plex sessions, watch history or per-member data. Mint a key with `scripts/configure/provision-admin-key.sh`. It appends one `authorized_keys` line and removes nothing.
+- **Missing-content sweep + quality fallback.** `qflix-missing-search.timer` (daily 07:00) runs `arr-housekeeping.py` in Find-Missing mode across Sonarr/Sonarr2/Radarr/Radarr2 and re-searches anything the *arr stack has not downloaded. `qflix-quality-fallback.timer` (daily 07:30, 30 min after the sweep) runs `scripts/mcp/quality_fallback.py`: a movie still missing after 5 days gets demoted to a looser quality profile so *something* lands; day 10 loosens further; day 15 parks the item. These notices go in the Monday summary and do not page. Any successful grab at any fallback stage restores the original quality profile so the upgrader can improve it later. CAM/telesync/workprint are hard-banned in all profiles. TV gets no quality loosening: a day-5 note in the Monday summary, then at day 30 the episode backs off (unmonitored, re-searched automatically at 14/28/56/112 days, never given up). Both timers are manifest cron entries with Kuma monitors.
 
 ### What's reachable without the SSH tunnel
 
 | Surface | URL | Auth |
 |---|---|---|
-| Plex | `https://<fqdn>/web/` | Plex SSO |
+| Plex | `https://app.plex.tv/` (the home page links there) | Plex account |
 | Seerr (requests) | `https://seerr-<fqdn>/` (its own vhost since 2026-09-15; `https://<fqdn>/seerr/` 301s there — the sub-path shim broke search/reload on phones) | Plex SSO |
 | FAQ + tutorial | `https://<fqdn>/faq/` | none |
 | qflix-dash (public board) | `https://<fqdn>/` | none |
-| Tautulli (read-only stats) | `https://<fqdn>/tautulli/` | none |
-| Listmonk archive | `https://<fqdn>/<slug>/` | none |
+| Tautulli (watch statistics, operator only) | `https://<fqdn>/tautulli/` | Tautulli sign-in |
+| Newsletter archive | `https://<fqdn>/listmonk/campaign/<uuid>` (the link in each email) | none |
 | Kuma status page | `https://uptimekuma-<fqdn>/status/public` | none |
 
-Every *arr admin UI, Kuma admin, Listmonk admin, and qBittorrent live behind a workstation SSH tunnel and never touch the public surface. → [FAQ §7 for the tunnel setup](https://quadstronaut.seedbox.example.com/faq/#sec-tunnel)
+The SSH tunnel is the supported way into the admin UIs. It is not the only one: Sonarr, Radarr (and their anime twins), Prowlarr, Bazarr, qBittorrent, SABnzbd, Listmonk admin and the Kuma dashboard also answer on public routes, each behind that app's own login and nothing else. Bazarr 2 and Tdarr have no public route. → [docs/internal-app-tunnels.md](docs/internal-app-tunnels.md) · [FAQ §7 for the tunnel setup](https://quadstronaut.seedbox.example.com/faq/#sec-tunnel)
 
 ---
 
 ## Where to dig in
 
-- **End-user + contributor FAQ** → [quadstronaut.seedbox.example.com/faq/](https://quadstronaut.seedbox.example.com/faq/) — 18 sections, 70 Q&As. Covers requesting media, anime routing, why things disappear, the maintenance window, hardlinks, the top 10 recurring screw-ups, an emergency playbook, and a Nerd Corner that walks through every technology QFlix is built on. Source lives in [`scripts/data/qflix-faq.html`](scripts/data/qflix-faq.html).
+- **End-user + contributor FAQ** → [quadstronaut.seedbox.example.com/faq/](https://quadstronaut.seedbox.example.com/faq/) — Covers requesting media, anime routing, why things disappear, the maintenance window, hardlinks, the top 10 recurring screw-ups, an emergency playbook, and a Nerd Corner that walks through every technology QFlix is built on. Source lives in [`scripts/data/qflix-faq.html`](scripts/data/qflix-faq.html).
 - **What's installed where on the seedbox?** → [`inventory.md`](inventory.md) — the live source of truth, kept in sync with the manifest.
 - **What apps exist?** → [`manifest/apps.yaml`](manifest/apps.yaml) — the single source of truth for health probes, monitors, recovery, and the upgrader.
-- **Public status page** → [Uptime Kuma](https://uptimekuma-quadstronaut.seedbox.example.com/status/public) — every monitor, no login. User-facing incident notices are posted here.
+- **Public status page** → [Uptime Kuma](https://uptimekuma-quadstronaut.seedbox.example.com/status/public) — the member-facing monitors, no login. User-facing incident notices are posted here.
+- **Deep reference** → the [wiki](https://github.com/Quadstronaut/QFlix/wiki): architecture, setup, configuration, healing and testing, troubleshooting.
 - **Incident log** → [`docs/incidents.md`](docs/incidents.md) — operator-facing technical record of outages; the source of truth behind the status-page incidents.
 
 ## Local development

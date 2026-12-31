@@ -26,7 +26,7 @@ back-compat).
 | `sabnzbd.password` (optional) | SABnzbd web login (QFLX-126). Used first by `90-sabnzbd-usenet-install.sh`; absent or empty = `htpasswd.password` | SABnzbd, Config, General |
 | `prowlarr.key` / `.port` / `.urlbase` | Prowlarr API | `~/.apps/prowlarr/config.xml` ApiKey + bootstrap-discover.sh |
 | `sonarr.key` / `sonarr2.key` / `radarr.key` / `radarr2.key` (+ `.port` + `.urlbase` each) | *arr API + listener | bootstrap-discover.sh scrapes config.xml + nginx upstream port |
-| `bazarr.key` / `bazarr2.key` (+ `.port`, `.urlbase`) | Subtitles API | UI / 06-bazarr2.sh |
+| `bazarr.key` / `bazarr2.key` (+ `.port`, `.urlbase`) | Subtitles API | UI / scripts/install/06-bazarr2.sh |
 | `qbittorrent.user` / `.password` / `.port` | qBit WebUI. `.password` is **optional** (QFLX-126): when present and non-empty, `canaries/qbit-stall.sh` and `canaries/hardlink-integrity.sh` log in with it; absent or empty = they use `htpasswd.password` as before, so qBit can be rotated alone. | Ultra.cc panel + bootstrap |
 | `usenet.host` / `.port` / `.user` / `.pass` / `.ssl` / `.connections` | Usenet provider (Frugal block account) — SABnzbd downloads from this | operator signup; consumed by 90-sabnzbd-usenet-install.sh |
 | `sabnzbd.key` / `.port` | SABnzbd API + loopback port (17007; *arr reach it at `172.17.0.1:17007` over the Docker bridge) | 90-sabnzbd-usenet-install.sh scrapes sabnzbd.ini |
@@ -34,7 +34,6 @@ back-compat).
 | `nzbgeek.key` / `.url` | NZBgeek Newznab indexer (Usenet search), added directly to Sonarr | operator signup (https://nzbgeek.info); url `https://api.nzbgeek.info` |
 | `seerr.key` / `.port` / `.urlbase` | Seerr API | UI → Settings → General |
 | `plex.token` / `.host` / `.port` | Plex API | https://www.plex.tv/claim or X-Plex-Token from a web session |
-| `plex.direct_host` (optional) | Direct-access Plex hostname for the dashboard's Plex tile (Ultra.cc shared boxes route a dedicated direct-IP endpoint). Falls back to `<seedbox.host>/web/` if absent. |
 | `tautulli.key` / `.port` | Tautulli API | UI → Settings → Web Interface |
 | `tmdb.read_token` | TMDB API v4 read token | https://themoviedb.org → API |
 | `github.repo` (optional) | `owner/name` of the public repo whose weekly commits drive the newsletter's "Behind the scenes" recap. Defaults to `Quadstronaut/QFlix` if absent. | n/a (public repo; no token) |
@@ -46,12 +45,16 @@ back-compat).
 | `tdarr.server_port` / `.api_key` | Tdarr Server | 50-tdarr-install.sh |
 | `uptimekuma.key` / `.port` (+ `.host` for off-box) | Kuma API (metrics scrape + push-token bootstrap) | UI → Settings → API |
 | `uptimekuma.password` (optional) | Kuma admin login (QFLX-126). Tried FIRST by `bootstrap-kuma-monitors.py`, `72-mcp-workstation-kuma-monitor.py`, `audit-kuma-state.py` (`lib/kuma_auth.py`), `migrate/kuma_channels.py` and `ops/tautulli-gate-watch.sh`; absent or empty = order stays `htpasswd.password` then `shared-admin.password`. Lets Kuma rotate without touching the shared password. | Kuma UI → Settings → Profile |
-| `kuma-push-tokens.json` | Per-monitor push tokens. **Two consumers, two copies:** (a) the seedbox copy at `~/secrets/kuma-push-tokens.json` is read by `manitoba-maint-pusher.service` and the canary push pipeline; (b) the local-repo copy at `secrets/kuma-push-tokens.json` is read by `scripts/local/qflix-collect.ps1` (Windows scheduled task) for the workstation-side push. Both are written by `scripts/maint/bootstrap-kuma-monitors.py` when run from that host. Keys for apps and canaries are slug-style (`sonarr`, `canary-quota`). Keys for entries in `manifest.kuma_external_monitors` that are PUSH-typed (e.g. `QFlix Collect (workstation)`) use the **Kuma display name verbatim** — that's what `Push-Kuma` in `qflix-collect.ps1` looks up. The bootstrap seeds from any existing token file before writing, so operator-placed keys survive across runs. |
+| `kuma-push-tokens.json` | Per-monitor push tokens. **Two consumers, two copies:** (a) the seedbox copy at `~/secrets/kuma-push-tokens.json` is read by `manitoba-maint-pusher.service` and the canary push pipeline; (b) the local-repo copy at `secrets/kuma-push-tokens.json` is the workstation copy (the collector script that read it was retired 2026-07-09). Both are written by `scripts/maint/bootstrap-kuma-monitors.py` when run from that host. Keys for apps and canaries are slug-style (`sonarr`, `canary-quota`). Keys for PUSH-typed entries in `manifest.kuma_external_monitors` (none today) use the Kuma display name verbatim. The bootstrap seeds from any existing token file before writing, so operator-placed keys survive across runs. |
 | `vlogs.port` | VictoriaLogs loopback port | 80-vlogs-install.sh |
 | ~~`flaresolverr.port`~~ | RETIRED 2026-10-11 with FlareSolverr (QFLX-26); purged from the box | — |
 | `maintenance.port` | manitoba-maint webhook port | 240-maintenance-install.sh |
 | `github.pat` | GitHub fine-grained PAT with **ZERO permissions**, public-repo read only, no expiry. Purely a rate-limit credential: GitHub's anonymous API is 60 req/h **per IP**, and on a shared Ultra.cc box that quota is spent by other tenants — measured 2026-08-07, anonymous 60 vs authenticated 5000. Authentication alone lifts it, so no permission is granted and a leaked copy allows nothing anonymous access did not. Read by `scripts/lib/github.sh` (`gh_curl` / `gh_latest_tag`), which **fails open**: if the file is absent the call still goes out unauthenticated, because an optional rate-limit credential must never break an install. Consumers today are the three release-tag lookups in `55-kometa-install.sh`, `56-recyclarr-install.sh`, `59-python-plexapi-venv.sh`; `tests/unit/test_github_auth_wiring.py` prevents a fourth from bypassing the helper. **Not usable for Bazarr** — its updater passes no headers and has no token setting, and `bazarr2-sync.timer` reverts a patched call site hourly. | github.com → Settings → Developer Settings → fine-grained tokens |
-| `notifiarr.key` | Notifiarr hosted API key — **only used by `prune-text-libraries.sh` for the daily prune digest**. Not part of the main maintenance notification path (that uses `discord-webhook.url`). | https://notifiarr.com profile → API Keys |
+| `members.yaml` | Member roster the access gate reads (invite list, billing, `armed:` switch). Private; on the box and the workstation | operator, see `entitlement-gate-runbook.md` |
+| `entitlement.key` / `entitlement.url` | Lookup key and address of the entitlement service | operator |
+| `claude-fixer.key` | API key of the page fixer. On the box only | Claude console |
+| `jellyseerr.key` | Seerr API key under its old name; the dashboard installer reads it | same value as `seerr.key` |
+| `qflix-dash.port` / `.plex_client_id` / `.session_secret` / `.discord_webhook` | Home page. The installer generates the first three; the webhook for support messages is operator-placed | `90-qflix-dash-install.sh` |
 
 ## Purged 2026-05-11 (kept only as `.purged-2026-05-11/<name>`)
 

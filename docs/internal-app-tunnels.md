@@ -3,10 +3,10 @@
 For apps marked INTERNAL in the public/internal audit (2026-05-10), admin
 access is via SSH tunnel — not the public FQDN. Public routes are protected
 only by each app's own login (see "Public route auth model" below), so an app
-with no working auth must have no route at all. The tunnel is also the
-canonical, no-CSS-quirks experience: the SPA frontend sees itself at `/` and
-all routes work without subpath rewriting (this is why we couldn't host Listmonk
-admin publicly under `/listmonk/`; same logic applies to most modern admin UIs).
+with no working auth must have no route at all. Several admin UIs do also have
+a public route today (Sonarr, Radarr, Prowlarr, Bazarr, qBittorrent, SABnzbd,
+Listmonk admin, the Kuma dashboard), each behind its own login. The tunnel is
+the supported way in.
 
 The recommended pattern is the operator's permanent tunnel daemon at
 `~/Documents/GIT/Ultra.cc/QFlix/scripts/manitoba-tunnel.ps1` — it forwards every
@@ -17,18 +17,14 @@ individual commands below.
 
 | Surface | Public FQDN | Internal admin (tunnel) |
 |---------|-------------|-------------------------|
-| Plex | `https://<fqdn>/web/` (Plex's own SSO) | direct, no admin tunnel |
-| Seerr (user requests) | `https://<fqdn>/seerr/` (path) or `https://seerr-<user>.<fqdn>/` (subdomain) | n/a — users self-auth |
+| Plex | `https://app.plex.tv/` (Plex account) | direct, no admin tunnel |
+| Seerr (user requests) | `https://seerr-<fqdn>/` (its own subdomain; `https://<fqdn>/seerr/` redirects there) | n/a — users sign in with Plex |
 | qflix-dash (public board) | `https://<fqdn>/` (root redirect) | none (the old `/board/private` page is gone) |
-| Tautulli (read-only stats) | `https://<fqdn>/tautulli/` | n/a |
+| Tautulli (watch statistics; has its own sign-in) | `https://<fqdn>/tautulli/` | tunnel: `localhost:17014` |
 | Listmonk (campaign archive) | `https://<fqdn>/listmonk/campaign/<uuid>` | tunnel: `localhost:42014` |
 | Kuma (public status page) | `https://uptimekuma-<fqdn>/status/public` | `localhost:42005` |
 
-**Seerr note:** the kickoff lists Seerr as PUBLIC. Post-2026-05-11 install,
-Seerr runs as a Docker container (`seerr-quadstronaut`) on port 42011 with
-the nginx fragment `~/.apps/nginx/proxy.d/seerr.conf` proxying both the
-path `/seerr/` and the canonical per-app subdomain
-`https://seerr-quadstronaut.<fqdn>/`. Users authenticate via Plex SSO.
+**Seerr note:** Seerr runs as the native user service `qflix-seerr.service` on port 42011 since 2026-10-11. Users sign in with Plex.
 
 ## Internal admin tunnels (one-off SSH commands)
 
@@ -47,8 +43,8 @@ Then open `http://localhost:<local>/` in a browser.
 | Bazarr | 17031 | `ssh -L 17031:127.0.0.1:17031 quadstronaut@<fqdn>` |
 | Bazarr 2 (anime; internal-only — no nginx proxy) | 17032 | `ssh -L 17032:127.0.0.1:17032 quadstronaut@<fqdn>` — bare-Python install under `~/.apps/bazarr2/` |
 | qBittorrent | 17041 | `ssh -L 17041:127.0.0.1:17041 quadstronaut@<fqdn>` |
-| SABnzbd (Usenet DL client) | 17007 | `ssh -L 17007:127.0.0.1:17007 quadstronaut@<fqdn>` — then `http://localhost:17007/sabnzbd/`. The *arr reach it at `172.17.0.1:17007` (Docker bridge), not loopback. |
-| Tdarr (tunnel-only, no public route; see caveat below) | 42018 | `ssh -L 42018:127.0.0.1:42018 quadstronaut@<fqdn>` |
+| SABnzbd (Usenet DL client) | 17007 | `ssh -L 17007:127.0.0.1:17007 quadstronaut@<fqdn>` — then `http://localhost:17007/sabnzbd/`. The *arrs reach it at `172.17.0.1:17007`. |
+| Tdarr (no public route; see caveat below) | 42018 | `ssh -L 42018:127.0.0.1:42018 quadstronaut@<fqdn>` |
 | Uptime Kuma admin | 42005 | `ssh -L 42005:127.0.0.1:42005 quadstronaut@<fqdn>` |
 | Tautulli (also public) | 17014 | `ssh -L 17014:127.0.0.1:17014 quadstronaut@<fqdn>` |
 | Buildarr (new) | — | n/a — cron-class, no UI; check `~/.apps/buildarr/logs/buildarr.log` |
@@ -67,9 +63,12 @@ casual remote-control use — it's protected by qBit's OWN auth
 
 ## Tdarr caveat
 
-Tdarr 2.17.01 has no working auth, so the tunnel is the only way in and the
-listener is the only access control. The server is patched to bind `127.0.0.1`
-(`scripts/configure/50a-tdarr-server-loopback.py`); there is no nginx route.
+Tdarr 2.17.01 has no working auth, so who can connect is the only access
+control, and there is no nginx route. The server listens on a private unix
+socket (`scripts/configure/50a-tdarr-server-loopback.py`), and
+`tdarr-uid-relay` serves `127.0.0.1:42018` to the operator's own user only. The
+tunnel works because the SSH process that forwards it runs as that user, but it
+is no longer a supported way in (operator, 2026-11-03).
 
 - **Never add a `/tdarr/` route.** It would publish an unauthenticated admin API.
 - **After a re-unzip or upgrade,** re-run `50-tdarr-install.sh`. The vendor

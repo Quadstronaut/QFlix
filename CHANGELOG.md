@@ -1,5 +1,32 @@
 # Changelog
 
+## 2026-12-31 - Member-name check reads every tracked file (QFLX-122)
+
+The test that keeps member activity and public addresses out of the repository
+read only `.json` and `.jsonl`. It now reads every tracked text file, and a
+failure no longer prints what it found.
+
+## 2026-12-30 - A page now starts Claude on the box (QFLX-139)
+
+Every alert that pages the operator also opens a Claude job. Claude works from a
+fixed list of actions, under spending limits and with an off switch, and reports
+in the same channel. See FR-FIX-01 to 05 in `REQUIREMENTS.md`.
+
+## 2026-12-30 - Cold start: self-heal waits for slow apps (QFLX-138)
+
+After the provider resumed the slot, healthy slow apps were restarted and paged.
+Recovery now gives a starting unit a grace time (default 600 s).
+
+## 2026-12-30 - Member identity masked in collected logs (QFLX-137)
+
+Names, e-mail addresses and public internet addresses are masked on the paths
+that collect app logs.
+
+## 2026-12-30 - Weekly log audit waits for the tunnel after a boot (QFLX-133)
+
+The audit on the operator's PC no longer pages because the SSH tunnel was not up
+yet just after a restart.
+
 ## 2026-12-11 - Audit Live heartbeat: same neighbour-disk quota failure (QFLX-132)
 
 "QFlix Audit Live" went DOWN after the 2026-12-10 20:45Z run. The run itself

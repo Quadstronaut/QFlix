@@ -7,10 +7,10 @@
 >
 > **What this does NOT deliver:** "no new findings ever again." That is not
 > achievable and this document will not pretend otherwise. Residual risks
-> **R1–R6** remain, permanently, and are enumerated in
+> (R1 onwards, plus the named `R-…` rows) remain, permanently, and are enumerated in
 > [`docs/audit-residual-risk.md`](audit-residual-risk.md). Upstream software
 > will change, the live box will drift, semantic defects have no syntactic
-> signature, two script bodies live outside git, CI itself is unwatched, and
+> signature, one script body (`manitoba-tunnel.ps1`) lives outside git, CI itself is unwatched, and
 > nobody has thought of every defect class yet.
 
 ---
@@ -125,7 +125,7 @@ ever leaks an absolute path, an FQDN, an ISO timestamp or a PID into a finding,
 `lib/audit/model.assert_digest_hygiene` raises and the audit exits 2. A digest
 that churns for an indefensible reason is worse than no digest.
 
-One deliberate design note: the REA cross-check against the untracked ps1 is
+One deliberate design note: the REA cross-check against `qflix-rea.ps1` (untracked until 2026-09-27) is
 collapsed into a **single** verdict whose OK text is identical whether the
 subject was present-and-matching or absent-and-unchecked. A per-rule verdict
 stream — or even two different detail strings — would make the digest depend on

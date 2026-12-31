@@ -80,7 +80,7 @@ tautulli, postgres.
 Generic (every app):
 
 - [ ] Native unit active >= 7 days, `NRestarts` 0 or explained.
-- [ ] Kuma monitor for the app green over the soak; `runtime-parity` canary green.
+- [ ] Kuma monitor for the app green over the soak; no runtime-parity warning from the pusher (`lib/runtime_parity.py`).
 - [ ] Every canary that touches the app green (`scripts/canaries/README.md`).
 - [ ] `deploy-drift` green (box == master).
 - [ ] Dry-run passes every gate and prints the expected key files.

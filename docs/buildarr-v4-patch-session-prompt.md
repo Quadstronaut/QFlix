@@ -1,5 +1,7 @@
 # Autonomous-patching session prompt — buildarr v4/v5 compatibility
 
+> **Historical record.** This one-time session belongs to 2026-05-11. Its patches live in `scripts/patches/` and `scripts/configure/60-buildarr-patches.sh`; the app and monitor facts below are out of date, so do not paste this prompt again.
+
 Paste the fenced block below as the **first message** of a fresh Claude Code session opened at `<repo-root>`. Make sure every tool is enabled (Bash, Read/Edit/Write, Glob/Grep, WebFetch/WebSearch, TaskCreate/Update, Agent).
 
 See [`buildarr-v4-patch-session-runbook.md`](buildarr-v4-patch-session-runbook.md) for: pre-flight checks, how to interrupt mid-session, how to roll back, and what to watch in real time.
