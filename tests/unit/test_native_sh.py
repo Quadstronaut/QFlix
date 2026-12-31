@@ -247,8 +247,8 @@ def test_prefix_parity_accepts_a_whole_dotted_prefix_only_when_asked(tmp_path):
     assert r.returncode == 0, r.stderr
 
 
-@pytest.mark.parametrize("panel", ["2.6.50", "2.6.4", "2.6.5.5620", "2.6.5.56", ""])
+@pytest.mark.parametrize("panel", ["2.6.50", "2.6.4", "2.6.5.5620", "2.6.5.562", ""])
 def test_prefix_parity_still_refuses_everything_else(tmp_path, panel):
-    # "2.6.50" and "2.6.5.56" are string prefixes but not whole dotted components
+    # "2.6.50" and "2.6.5.562" are string prefixes but not whole dotted components
     r = _sh(tmp_path, "NATIVE_PARITY=prefix native_check_parity prowlarr 2.6.5.5623", ucc_version=panel)
     assert r.returncode != 0
