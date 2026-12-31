@@ -277,9 +277,16 @@ _ALWAYS_NAME_KEYS = frozenset({
     "friendly_name", "displayName", "display_name", "plexUsername",
     "plex_username", "jellyfinUsername", "requestedBy", "requested_by"})
 _USAGE_KEYS = frozenset({"hours", "plays", "count", "total_plays",
-                         "total_duration", "watched", "requests"})
+                         "total_duration", "watched", "requests", "requestCount",
+                         "watch_hours", "watch_time"})
 # An object under one of these, keyed by member: {"by_user": {<name>: {"plays": 3}}}
 _ROW_PARENT = re.compile(r"(?:users|members|by_user|watch|requests)(?:_\d+d)?")
+
+# scripts/plex/stream_stats.py prints {"by_user": {<name>: <streams>}}: here the
+# number itself is the usage. Its docstring shows that with the two names every
+# manual uses, so source files (never captures) may.
+_COUNTS_PARENT = "by_user"
+_MANUAL_NAMES = frozenset({"alice", "bob"})
 
 SYNTHETIC_USER = re.compile(r"^user-[a-z0-9]+$")
 # `<name>`, `{name}`, `{{ name }}`, `${name}`, `$name`, `$($u.Name)`, `%s`
@@ -309,7 +316,7 @@ _PAIR = re.compile(
     r"(?:\s*(?:\"(?P<a>[^\"\n]*)\"|'(?P<b>[^'\n]*)'|`(?P<c>[^`\n]*)`))?")
 # One line of YAML, INI or .env, where a value needs no quotes.
 _SETTING = re.compile(
-    r"^(?P<indent>\s*)(?P<dash>-\s+)?[\"']?(?P<key>[A-Za-z_][\w-]*)[\"']?\s*"
+    r"^(?P<indent>\s*)(?P<dash>-\s+)?[\"']?(?P<key>[A-Za-z_][\w.-]*)[\"']?\s*"
     r"(?P<sep>[:=])\s*(?P<value>[^\s#].*?)?(?P<end>[,;]?)$")
 _QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'")
 _CODE = (".py", ".kt", ".kts", ".ts", ".js", ".cjs", ".mjs", ".svelte", ".sh", ".ps1", ".bat")
@@ -376,8 +383,10 @@ def _walk(node, path, is_json, parent="", seen=None):
         for what in _row_findings(pairs, allow_operator=not is_json):
             yield "%s: %s" % (path, what)
         for key, value in pairs:
-            if (_ROW_PARENT.fullmatch(parent) and isinstance(value, dict)
-                    and _USAGE_KEYS & {str(k) for k in value} and _is_real_name(key)):
+            row = (_ROW_PARENT.fullmatch(parent) and isinstance(value, dict)
+                   and _USAGE_KEYS & {str(k) for k in value})
+            counted = parent == _COUNTS_PARENT and type(value) in (int, float)
+            if (row or counted) and _is_real_name(key):
                 yield "%s.*: non-synthetic name as a key" % path
             yield from _walk(value, "%s.%s" % (path, _path_key(key)), is_json, key, seen)
     elif isinstance(node, list):
@@ -425,9 +434,11 @@ def _parsed_findings(rel, text):
     elif kind in ("xml", "svg"):
         yield from _walk(_element(ElementTree.fromstring(text)), "$", False)
     elif kind in ("csv", "tsv"):
-        head = text.split("\n", 1)[0]
-        table = csv.reader(io.StringIO(text), delimiter=max(",;\t", key=head.count))
-        yield from _table_findings(list(enumerate(table, 1)), "row")
+        head = next((ln for ln in text.splitlines() if ln.strip() and ln[0] != "#"), "")
+        rows = list(enumerate(csv.reader(io.StringIO(text), delimiter=max(",;\t", key=head.count)), 1))
+        while rows and (not any(rows[0][1]) or rows[0][1][0].startswith("#")):
+            rows.pop(0)       # blank lines and notes above the header
+        yield from _table_findings(rows, "row")
 
 
 # -- Pass 2: plain text -----------------------------------------------------
@@ -457,6 +468,10 @@ def _objects(text, brackets):
 _BRACKETS = re.compile(r"[{}()]")
 # The same, but a bracket inside a one-line string is only a character.
 _BRACKETS_NOT_QUOTED = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|[{}()]")
+
+
+_COUNTED = re.compile(r"(?:[\"'`](?P<name>[^\"'`\n]+)[\"'`]|(?P<bare>[\w.-]+))\s*(?::|=>|\bto\b)"
+                      r"\s*\d+(?:\.\d+)?\s*(?=[,}\n]|$)")
 
 
 def _pairs(s):
@@ -498,6 +513,12 @@ def _object_findings(rel, text, brackets):
             if not rel.lower().endswith(".md") or any(k in _USAGE_KEYS for k, _ in flow):
                 for what in _row_findings(flow):
                     yield start, what
+        if _key_before(text, start)[0] == _COUNTS_PARENT:
+            for m in _COUNTED.finditer(own):
+                name = m.group("name") or m.group("bare")
+                if _is_real_name(name) and not (in_code and name in _MANUAL_NAMES) \
+                        and (m.group("name") or not rel.endswith(".py")):
+                    yield start, "non-synthetic name as a key"
         if parent is not None and any(k in _USAGE_KEYS for k, _ in pairs) \
                 and _ROW_PARENT.fullmatch(_key_before(text, parent)[0]):
             name, quoted = _key_before(text, start)
@@ -538,7 +559,8 @@ def _text_findings(rel, text):
 
     for m in _public_ips(plain):
         before = plain[max(0, m.start() - 45):m.start()]
-        if m.group() not in _NOBODY and not _VERSION_BEFORE.search(before):
+        port = re.match(r":[\d/]", plain[m.end():m.end() + 2])     # no version has one
+        if m.group() not in _NOBODY and (port or not _VERSION_BEFORE.search(before)):
             yield lines.at(m.start(), "public IPv4")
     for m in _DASHED_IPV4.finditer(plain):
         dotted = m.group().replace("-", ".")
@@ -581,12 +603,22 @@ def _line_findings(rel, text):
         """End every block that is indented at least this far."""
         while blocks and blocks[-1][0] >= indent:
             _, first, pairs = blocks.pop()
-            for what in _row_findings([(k, v) for k, v in pairs
-                                       if k not in _USAGE_KEYS or _NUMBER.fullmatch(v or "")]):
+            pairs = [(k, v) for k, v in pairs
+                     if k not in _USAGE_KEYS or _NUMBER.fullmatch(v or "")]
+            for what in _row_findings(pairs):
                 yield "line %d: %s" % (first, what)
+            # The keys this block sits under, innermost first.
+            above = [b[2][-1][0] for b in reversed(blocks)]
+            as_key = [k for k, v in pairs if above[:1] == [_COUNTS_PARENT]
+                      and _NUMBER.fullmatch(v or "")]
+            if len(above) > 1 and _ROW_PARENT.fullmatch(above[1]) \
+                    and any(k in _USAGE_KEYS for k, _ in pairs):
+                as_key.append(above[0])
+            if any(_is_real_name(k) for k in as_key):
+                yield "line %d: non-synthetic name as a key" % first
 
     for n, line in enumerate(text.splitlines() + [""], 1):
-        line = line.rstrip()
+        line = re.sub(r"(?<=\S)\s+#\s.*$", "", line).rstrip()
         cells = re.match(r"[\s>#+]*(\|.*)", line)
         if cells:
             table.append((n, cells.group(1).strip("|").split("|")))
@@ -679,6 +711,14 @@ ROWS = {
     "bracket inside a string": ("a.md", '{"user": "%s", "title": "Oh no :(", "plays": 3}\n'),
     "a long record": ("a.py", 'R = {"user": "%s", "summary": "' + "x" * 900 + '", "plays": 3}\n'),
     "quoted markdown table": ("a.md", "> | user | plays |\n> |---|---|\n> | %s | 3 |\n"),
+    "yaml row with a comment after a value": ("a.conf", "- user: '%s'  # him\n  plays: 3  # total\n"),
+    "csv under a note": ("a.csv", "# export\n\nuser,plays\n%s,3\n"),
+    "stream counts, json": ("a.json", '{"by_user": {"%s": 2}, "active_streams": 2}'),
+    "stream counts, yaml": ("a.yaml", "by_user:\n  %s: 2\n"),
+    "stream counts, yaml in a document": ("a.md", "by_user:\n  %s: 2\n"),
+    "stream counts, python": ("a.py", 'OUT = {"by_user": {"user-a": 1, "%s": 2}}\n'),
+    "name as a key, yaml in a document": ("a.md", "watch_30d:\n  %s:\n    hours: 9\n"),
+    "name as a key, yaml in kotlin": ("a.kt", 'val s = """\nusers:\n  %s:\n    plays: 9\n"""\n'),
     "csv with semicolons": ("a.csv", "user;plays\n%s;3\n"),
     "no ending": ("Caddyfile", '{"user": "%s", "plays": 3}\n'),
     "name as a key, json": ("a.json", '{"by_user": {"%s": {"plays": 3}}}'),
@@ -731,7 +771,7 @@ def test_a_version_number_is_not_an_address_but_does_not_hide_one():
                  'AssemblyVersion("1.0.0.0")'):
         assert pii_findings("a.md", fine + "\n") == [], fine
     for bad in ("Plex version 1.41 on %s:32400", '{"version": "4.2", "ip": "%s"}',
-                "http://%s/", "host:%s", "from %s"):
+                "http://%s/", "host:%s", "from %s", "scp f root/k:%s:/tmp"):
         assert pii_findings("a.md", bad % _ADDR + "\n"), bad
 
 
@@ -788,6 +828,9 @@ def test_ordinary_code_and_settings_are_not_findings():
             ("a.ts", "const u = { displayName: `${first} ${last}`, plays: 3 };\n"),
             ("a.svelte", 'x = { displayName: "{{ name }}" }\n'),
             ("a.ps1", '$r = @{ displayName = "$($u.Name)"; plays = 3 }\n'),
+            ("a.py", 'OUT = {"by_user": {"alice": 1, "bob": 2}}\n'),
+            ("a.py", "by_user: dict[str, list] = {}\nby_user[user] = {name: 1}\n"),
+            ("a.yaml", "services:\n  sonarr:\n    count: 3\n"),
             ("a.py", 'FIELDS = {"displayName": "display_name"}\n'),
             ("a.py", "user = name\ncount = 0\n"),
             ("a.md", 'row = {\n    "requested_by": (r.get("requestedBy") or {}).get("email"),\n}\n'),
