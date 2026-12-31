@@ -5,6 +5,7 @@ status: closed
 variant: quick
 approved: 2026-12-30
 body_sha: b6a5d56a3140675d811580207f6b14b9b6a306cae3b0f30bd27203d25ca536d2
+closed: 2026-12-31
 ---
 # The member-name check reads every tracked file: tasks
 
