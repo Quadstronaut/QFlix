@@ -558,7 +558,7 @@
             <tr><td>Watch movies / TV / anime</td><td>Plex apps or <code>app.plex.tv</code></td><td>Plex SSO</td></tr>
             <tr><td>Request a new title</td><td><a href="https://seerr-quadstronaut.seedbox.example.com/">seerr-quadstronaut.seedbox.example.com</a></td><td>Plex SSO</td></tr>
             <tr><td>Browse the dashboard</td><td>the operator's qflix-dash (root URL)</td><td>none for the public board</td></tr>
-            <tr><td>See what's playing right now</td><td><a href="https://quadstronaut.seedbox.example.com/tautulli/">/tautulli/</a></td><td>none (read-only stats)</td></tr>
+            <tr><td>See what's playing right now</td><td><a href="https://quadstronaut.seedbox.example.com/tautulli/">/tautulli/</a></td><td>Tautulli sign-in (operator)</td></tr>
           </tbody>
         </table>
       </article>
@@ -637,7 +637,7 @@
         <h3>Plex says &ldquo;Server unavailable&rdquo; <a class="qhash" href="#q-cant-connect">#</a></h3>
         <ol>
           <li>Open <a href="https://status.plex.tv/">status.plex.tv</a> &mdash; Plex's own service goes down a few times a year.</li>
-          <li>Check the QFlix <a href="https://uptimekuma-quadstronaut.seedbox.example.com/status/public">Uptime Kuma status page</a>. If Plex is red there, the operator has been pinged already and it's auto-healing.</li>
+          <li>Check the QFlix <a href="https://uptimekuma-quadstronaut.seedbox.example.com/status/public">Uptime Kuma status page</a>. If Plex is red there, the operator has been alerted and it is auto-healing.</li>
           <li>Force-quit your Plex client and reopen. SSO tokens occasionally need a kick.</li>
         </ol>
         <div class="callout tip"><strong>Self-heal:</strong> if Plex is down, the manitoba-maint pusher tries up to 3 restarts (10s / 30s / 60s back-off) before paging the operator. Usually it's back inside 2 minutes.</div>
@@ -678,7 +678,7 @@
           Every Monday at 08:00 America/Phoenix (15:00 UTC, right after the maintenance window closes) a Python job (<code>qflix-newsletter</code>) renders a digest of what's new in Plex, what's on deck for the next two weeks, and a &ldquo;Behind the scenes&rdquo; recap of what changed under the hood that week &mdash; and emails it via Listmonk.
         </p>
         <p>
-          Subscribers are pulled from two places automatically: <strong>your Plex friends list</strong> and <strong>Seerr users</strong>. If you're in either, you're already subscribed. Unsubscribe link at the bottom of every email &mdash; that's standard Listmonk and works instantly.
+          You are subscribed automatically while your membership is active: the nightly sync adds eligible members and removes people whose access has ended. Unsubscribe link at the bottom of every email &mdash; that's standard Listmonk and works instantly.
         </p>
         <p>Email sections: Pick of Week &rarr; New Movies &rarr; New TV &rarr; New Anime &rarr; Coming Soon &rarr; Behind the scenes &rarr; Nerd Corner.</p>
       </article>
@@ -765,9 +765,9 @@ qbittorrent 17041 | listmonk 42014 | uptime-kuma 42005 | tdarr 42018</code></pre
         <h3>What happens during the window? <a class="qhash" href="#q-window-what-happens">#</a></h3>
         <ol>
           <li>Posts &ldquo;window open&rdquo; to Discord.</li>
-          <li>Grabs <code>~/.opt/maint/window.lock</code> (a watchdog at 17:00 CEST clears any stale lock).</li>
-          <li>Runs Recyclarr (TRaSH-Guide sync), Kometa (collections / posters), Buildarr (declarative *arr config).</li>
-          <li>Runs the UCC app-upgrade sweep as a step inside the window: <code>app-&lt;name&gt; upgrade</code> sequentially for every installed UCC app (replaces the previous Playwright clicker as of 2026-05-13); in-place tarball/zip swap for non-UCC systemd apps. (The old fixed-11:30-UTC timer was retired 2026-06-28 and folded into this orchestrator run.)</li>
+          <li>Grabs <code>~/.opt/maint/window.lock</code> (a watchdog at 15:00 UTC clears any stale lock).</li>
+          <li>Runs any queued upgrades of the native apps.</li>
+          <li>Runs the provider upgrade sweep: <code>app-&lt;name&gt; upgrade</code>, one at a time, for the apps the provider still manages (Plex and Uptime Kuma), then health-checks every app. Recyclarr, Kometa and Buildarr run on their own timers, outside the window.</li>
           <li>Restores prior service state from the discovery snapshot.</li>
           <li>Releases the lock + posts &ldquo;window closed&rdquo; with a summary.</li>
         </ol>
@@ -787,10 +787,10 @@ qbittorrent 17041 | listmonk 42014 | uptime-kuma 42005 | tdarr 42018</code></pre
       <article class="card tut warn" id="q-window-overrun" data-tags="window overrun lock stale watchdog stuck">
         <h3>The window started but never closed <a class="qhash" href="#q-window-overrun">#</a></h3>
         <p>
-          The watchdog timer fires at <strong>Mon 17:00</strong> and clears stale <code>~/.opt/maint/window.lock</code>. If you arrive Monday afternoon and the lock is still held, either:
+          The watchdog timer fires at <strong>Mon 15:00 UTC</strong> and clears stale <code>~/.opt/maint/window.lock</code>. If you arrive Monday afternoon and the lock is still held, either:
         </p>
         <ul>
-          <li>Wait until 17:00 &mdash; the watchdog will clear it.</li>
+          <li>Wait until 15:00 UTC &mdash; the watchdog will clear it.</li>
           <li>Manually: <code>rm ~/.opt/maint/window.lock</code> and post to Discord that you did it.</li>
         </ul>
         <p>Don't kill <code>manitoba-maint-window.service</code> mid-run unless you're sure <code>app-upgrade-all.sh</code> isn't actively mid-upgrade &mdash; UCC's docker-based upgrades are safe to interrupt but mid-flight installers are annoying to clean up.</p>
@@ -808,7 +808,7 @@ qbittorrent 17041 | listmonk 42014 | uptime-kuma 42005 | tdarr 42018</code></pre
           <li>Pick a health probe kind: <code>http_api</code>, <code>http_root</code>, <code>systemd_only</code>, <code>port_listen</code>, <code>import_check</code>, or <code>process_pattern</code>.</li>
           <li>Validate: <code>~/bin/manitoba-maint manifest validate</code>.</li>
           <li>Create the Kuma monitor: <code>~/bin/manitoba-maint kuma audit</code> reports missing monitors; the bootstrap script creates them and writes the push-token into <code>secrets/kuma-push-tokens.json</code>. The bootstrap also seeds the tokens dict from any existing file before writing, so manually-placed keys (e.g. for the workstation collector's external PUSH monitor) survive across runs &mdash; this self-heal landed 2026-05-22 after a token rotation silently broke the hourly workstation push.</li>
-          <li>Wire notifications: every new monitor must attach to both <em>Mission Control - QFlix</em> (Discord) and <em>Manitoba auto-heal webhook</em>. The bootstrap script does the SQL <code>INSERT INTO monitor_notification</code> dance.</li>
+          <li>Wire notifications: every monitor attaches to <em>Manitoba auto-heal webhook</em>; add the app to the manifest <code>paging:</code> block if members would notice it failing, which also attaches <em>Mission Control - QFlix</em> (Discord). The bootstrap script does the SQL <code>INSERT INTO monitor_notification</code> dance.</li>
           <li>Restart pusher: <code>systemctl --user restart manitoba-maint-pusher</code>.</li>
         </ol>
         <details class="deep"><summary>Probe-kind cheat sheet</summary>
@@ -867,7 +867,7 @@ qbittorrent 17041 | listmonk 42014 | uptime-kuma 42005 | tdarr 42018</code></pre
             <tr><td><code>canary-tdarr-throttle-integrity</code></td><td>hourly</td><td>Tdarr is still holding its speed limit. Tdarr converts new arrivals into a format every device can play directly &mdash; the work that stops your player having to re-encode on the fly. It runs around the clock now, and instead of switching it off each evening we simply cap how much it does at once: two conversions at a time, plus one file check. That cap lives in one place and this check re-reads it every hour against what Tdarr is really running, because the cap has a habit of quietly resetting itself upward after a restart &mdash; which is how it once ended up running four at a time</td></tr>
             <tr><td><code>canary-tdarr-loopback-bind</code></td><td>hourly</td><td>Tdarr's control panel stays private. It has no login of its own, and the server is shared with other customers who can reach anything listening inside it, so Tdarr no longer listens on a network port at all: it sits behind a private file-system socket only the operator's account can open, and a small gatekeeper answers Tdarr's old address and lets a connection through only when the server itself confirms it came from the operator's account. This check makes sure the gatekeeper is running and still refusing everyone else, that Tdarr has not ended up back on a network port (reinstalling or restoring its files would do that at the next restart), and that the private socket is still locked down</td></tr>
             <tr><td><code>canary-bazarr-ingest</code></td><td>hourly</td><td>Both Bazarr instances can still take in what their *arr holds: fires on a default language profile the config names but the database does not have (every insert then fails on a foreign key), on zero enabled languages, or on an *arr holding shows/movies while Bazarr holds none. Added after the anime Bazarr sat holding zero series for twelve days with its app monitor green the whole time &mdash; the web UI answered fine, it just could not store anything, so nothing got subtitles</td></tr>
-            <tr><td><code>canary-qbit-stall</code></td><td>every 15 min</td><td>qBittorrent dl_info_speed&ne;0 while a download queue exists for &gt;5 min (libtorrent wedge detector)</td></tr>
+            <tr><td><code>canary-qbit-stall</code></td><td>every 15 min</td><td>qBittorrent download speed stuck at 0 for &gt;5 min while more than 5 torrents are queued (libtorrent wedge detector)</td></tr>
             <tr><td><code>canary-vlogs-stall</code></td><td>every 15 min</td><td>VictoriaLogs is up and ingesting; every managed *arr is logging within the freshness window</td></tr>
             <tr><td><code>canary-library-container-sanity</code></td><td>daily 04:30</td><td>Every file in the member-visible libraries is something a Plex app can actually open. On 2026-08-20 a 47.6&nbsp;GB Blu-ray <em>disc image</em> landed in Movies: the title showed up in the library and simply did nothing when you pressed play. It got in because the release was <em>named</em> like an ordinary 1080p Blu-ray, so it passed every rule we have about what may be downloaded &mdash; the rules read names, and the file inside was a whole disc. Nothing on the box could see it: the checks that watch playback pick the hardest <em>playable</em> item, and a disc image is not playable enough to even be picked; the checks that watch storage count gigabytes, and 47.6&nbsp;GB of unplayable weighs the same as 47.6&nbsp;GB of watchable. Two independent passes: a walk of the library looking for disc images, disc folder structures, and any large file whose type is not on the known-good list; and a second pass asking Radarr and Sonarr what they think they filed, which catches a disc that was unpacked into an ordinary-looking filename. Subtitles, artwork, notes and the little hint files Plex uses are all recognised and ignored. An empty or unreadable library is reported as <em>inconclusive</em>, never as a pass &mdash; and if it stays inconclusive for a week, that silence becomes the alert</td></tr>
             <tr><td><code>canary-hardlink-integrity</code></td><td>every 30 min</td><td>Enumerate qBit-completed torrents; check every one has a library twin with the same (dev, inode). Detached &ge; threshold &rarr; fire. (Old design sampled library mtime &mdash; deprecated 2026-05-22 after firing 20/20 false-positive while *arr was at 100% coverage.)</td></tr>
@@ -899,7 +899,7 @@ qbittorrent 17041 | listmonk 42014 | uptime-kuma 42005 | tdarr 42018</code></pre
             <tr><td><code>canary-dash-asset-integrity</code></td><td>every 15 min</td><td>The deployed dashboard can actually <em>hydrate</em>. Two predicates: every <code>/_app/immutable/*</code> asset the served shell references must resolve <strong>200</strong> from the process that served the shell, and the document's advertised <code>Content-Length</code> must match the bytes actually delivered. Added after the board served a dead shell for ~22 h with every monitor green &mdash; a new <code>build/</code> was shipped over a live node process, and adapter-node's <code>sirv</code> snapshots its static-file manifest <em>once</em> at start, so 6 of 10 referenced modules 404'd while the files sat on disk and rewritten files kept advertising their old byte count (<code>ERR_CONTENT_LENGTH_MISMATCH</code>). The old checks only grepped the server-rendered <code>data-qflix-dash</code> marker, which survives total hydration failure. A third predicate catches a 200 whose body never arrives at all, which satisfies neither of the other two. Self-heals a stale manifest with one <code>restart</code> per 24 h, and the 24-hour lock is written and read back <em>before</em> the restart happens &mdash; if it will not stick, the restart is refused rather than repeated every 15 minutes. Never restarts when the files are genuinely missing (a partial deploy), when a stalled body suggests a wedged worker, or when a single dropped response fails to reproduce on an immediate re-check.</td></tr>
           </tbody>
         </table>
-        <p>Each canary pushes a status to Kuma. If Kuma goes red, the operator gets pinged. If a canary's underlying script crashes (vs. silently returning OK), <code>journalctl --user -u manitoba-maint-canary-&lt;name&gt;.service</code> has the traceback.</p>
+        <p>Each canary pushes a status to Kuma. If Kuma goes red for something members would notice, the operator gets pinged; other red checks go into the weekly summary. If a canary's underlying script crashes (vs. silently returning OK), <code>journalctl --user -u manitoba-maint-canary-&lt;name&gt;.service</code> has the traceback.</p>
       </article>
 
       <article class="card tut warn" id="q-phantom-monitors" data-tags="kuma phantom monitor cache restart canary push">
@@ -972,8 +972,8 @@ qbittorrent 17041 | listmonk 42014 | uptime-kuma 42005 | tdarr 42018</code></pre
         <p>
           A cron at <code>:15</code> hourly runs <code>arr-housekeeping.py --unstick</code> which forces re-import on items wedged in the queue. If you can't wait, run it manually:
         </p>
-        <pre><code>~/bin/manitoba-maint arr-housekeeping unstick</code></pre>
-        <p>Common root cause: qBittorrent finished but didn't fire the &ldquo;Run external program on completion&rdquo; &mdash; check qBit Preferences &rarr; Downloads &rarr; External program is configured.</p>
+        <pre><code>python3 ~/scripts/maint/arr-housekeeping.py --unstick</code></pre>
+        <p>Common root cause: the *arr cannot reach its download client, or cannot read the finished files. Check Settings &rarr; Download Clients &rarr; Test, and the queue item's warning text.</p>
       </article>
 
       <article class="card tut" id="q-recyclarr-buildarr" data-tags="recyclarr buildarr trash kometa declarative profile sync">
@@ -1019,10 +1019,8 @@ qbittorrent 17041 | listmonk 42014 | uptime-kuma 42005 | tdarr 42018</code></pre
 
       <article class="card tut warn" id="q-qbit-external-program" data-tags="qbittorrent external program completion run sonarr import">
         <h3>Imports aren't happening &mdash; qBit finishes but Sonarr does nothing <a class="qhash" href="#q-qbit-external-program">#</a></h3>
-        <p>
-          qBit's <em>Run external program on torrent completion</em> setting must be configured to ping each *arr's <code>/api/v3/command</code>. If you nuked qBit config or did a fresh install, this resets and silently breaks imports.
-        </p>
-        <p>Fix: qBit &rarr; Options &rarr; Downloads &rarr; <em>Run external program on torrent completion</em> should call <code>~/bin/post-import.sh &quot;%F&quot; &quot;%L&quot; &quot;%N&quot;</code> (or whatever the post-import dispatcher is named in this repo).</p>
+        <p>QFlix uses no &ldquo;run external program&rdquo; hook. Sonarr and Radarr poll qBittorrent and import when a download completes (completed download handling).</p>
+        <p>Fix: in the *arr, open Settings &rarr; Download Clients and press <em>Test</em>; check that completed download handling is on, the category matches, and read the warning on the stuck queue item.</p>
       </article>
     </section>
 
@@ -1092,11 +1090,11 @@ qbittorrent 17041 | listmonk 42014 | uptime-kuma 42005 | tdarr 42018</code></pre
         <table class="tbl">
           <thead><tr><th>Channel</th><th>Default</th><th>Purpose</th></tr></thead>
           <tbody>
-            <tr><td><code>Mission Control - QFlix</code></td><td>yes</td><td>Discord embed for operator visibility &mdash; every Manitoba monitor wires to it</td></tr>
+            <tr><td><code>Mission Control - QFlix</code></td><td>yes</td><td>Discord embed for operator visibility &mdash; only the member-facing monitors in the manifest <code>paging:</code> block wire to it</td></tr>
             <tr><td><code>Manitoba auto-heal webhook</code></td><td>yes</td><td>Internal &mdash; meant to fire <code>recovery.trigger_async</code> via the maint-webhook, but Kuma runs in a container that cannot reach it, so it has never received a POST. Auto-heal actually runs from the pusher (three failed probes).</td></tr>
           </tbody>
         </table>
-        <p>Both must be wired on every monitor. Tautulli and the 4 canaries were wired only to the auto-heal one for a long stretch (silent failures); fixed 2026-05-11.</p>
+        <p>Every monitor carries the auto-heal channel; only member-facing monitors also carry the Discord channel (quiet paging, 2026-11-11). <code>bootstrap-kuma-monitors.py</code> sets this.</p>
       </article>
 
       <article class="card tut" id="q-discord-ping" data-tags="discord operator ping mention content allowed_mentions notify level">
@@ -1167,8 +1165,8 @@ qbittorrent 17041 | listmonk 42014 | uptime-kuma 42005 | tdarr 42018</code></pre
       </article>
 
       <article class="card warn" id="q-pitfall-10" data-tags="auth_basic htpasswd nginx fragment public path off">
-        <h3>10. New public path returning 401 Unauthorized <a class="qhash" href="#q-pitfall-10">#</a></h3>
-        <p>The outer Ultra.cc nginx applies htpasswd by default. To make a path public, the proxy.d fragment must include <code>auth_basic off;</code>. Listmonk, Tautulli, and Seerr all rely on this. Without it, end-users hit a basic-auth dialog they don't have credentials for.</p>
+        <h3>10. Assuming nginx protects a public path <a class="qhash" href="#q-pitfall-10">#</a></h3>
+        <p>It does not. Neither the outer Ultra.cc nginx nor the user nginx puts a password on the <code>proxy.d</code> app routes (measured 2026-11-02), so a route is exactly as private as the app behind it. Check that the app refuses an anonymous request before you add a route.</p>
       </article>
     </section>
 
@@ -1180,10 +1178,10 @@ qbittorrent 17041 | listmonk 42014 | uptime-kuma 42005 | tdarr 42018</code></pre
         <h3>Plex is down and the auto-heal didn't fix it <a class="qhash" href="#q-er-plex-down">#</a></h3>
         <ol>
           <li>SSH to seedbox.</li>
-          <li><code>app-plex status</code> &mdash; is it actually stopped, or just unreachable?</li>
-          <li><code>app-plex restart</code>. Wait 30 s.</li>
-          <li>Probe: <code>curl -sI -o /dev/null -w '%{http_code}\n' http://localhost:32400/web/</code> &rarr; should be 401 (auth wall, but server up).</li>
-          <li>If still failing: <code>journalctl --user -u plex.service -n 80</code>. Common: storage path missing (mount failed), claim token expired (re-claim in cp.ultra.cc).</li>
+          <li><code>~/bin/manitoba-maint status plex</code> &mdash; is it actually stopped, or just unreachable?</li>
+          <li><code>~/bin/manitoba-maint restart plex</code>. Wait 30 s.</li>
+          <li>Probe: <code>curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:$(cat ~/secrets/plex.port)/identity</code> &rarr; 200.</li>
+          <li>If still failing: read the Plex logs under <code>~/.apps/plex</code>. Common: storage path missing (mount failed), claim token expired (re-claim in cp.ultra.cc).</li>
           <li>Force a pusher recompute: <code>systemctl --user restart manitoba-maint-pusher</code>.</li>
         </ol>
       </article>
@@ -1209,8 +1207,7 @@ qbittorrent 17041 | listmonk 42014 | uptime-kuma 42005 | tdarr 42018</code></pre
         <h3>The Monday window broke something &mdash; how do I roll back? <a class="qhash" href="#q-er-rollback">#</a></h3>
         <ol>
           <li>Identify the upgraded app: <code>journalctl --user -u manitoba-maint-window.service -n 200</code>.</li>
-          <li>UCC apps have a backup at <code>~/.apps/backup/&lt;slug&gt;-&lt;old-version&gt;.tar.gz</code>.</li>
-          <li><code>app-&lt;slug&gt; stop; tar -xzf ~/.apps/backup/&lt;slug&gt;-... -C ~/.apps/; app-&lt;slug&gt; start</code>.</li>
+          <li>Native apps roll back on their own when the health check fails; to force it: <code>~/bin/manitoba-maint downgrade &lt;app&gt; --to &lt;version&gt;</code>. Provider-managed apps have backups in <code>~/.apps/backup/</code>.</li>
           <li>Pin the version in <code>versions.env</code> with a <code>max_reason</code> so it doesn't re-upgrade next week.</li>
           <li>Commit the pin to git.</li>
         </ol>
@@ -1237,14 +1234,14 @@ qbittorrent 17041 | listmonk 42014 | uptime-kuma 42005 | tdarr 42018</code></pre
           <strong>Tautulli</strong> is Flask-based; it's the original community Plex stats dashboard, around since the PlexPy days. <strong>Kometa</strong> (formerly Plex Meta Manager) is a YAML-driven Python pipeline that turns config files into Plex collections + posters. <strong>Buildarr</strong> is &ldquo;Infrastructure-as-Code for *arrs&rdquo; &mdash; declarative YAML in, reconciled *arr settings out (think Terraform, but for Sonarr).
         </p>
         <p>
-          <strong>qflix-newsletter</strong> is bespoke &mdash; Python + Jinja2 templates + the Listmonk REST API, ~600 LoC total.
+          <strong>qflix-newsletter</strong> is bespoke &mdash; Python + Jinja2 templates + the Listmonk REST API.
         </p>
       </article>
 
       <article class="card tut" id="q-tech-node" data-tags="node nodejs javascript typescript nestjs nextjs uptimekuma tdarr seerr overseerr jellyseerr sveltekit vue react">
         <h3>The Node.js wing &mdash; Uptime Kuma, Tdarr, Seerr, qflix-dash <a class="qhash" href="#q-tech-node">#</a></h3>
         <p>
-          <strong>Uptime Kuma</strong> is by Louis Lam &mdash; started as a personal Hong Kong side-project and became the de-facto self-hosted status page (think open-source UptimeRobot). <strong>Maintainerr</strong> (NestJS + React) was the former 60-day retention engine &mdash; it stepped in after Deleterr was abandoned but was itself decommissioned 2026-06-20 after a Plex-ID resolution bug made its deletes unfixable. The 60-day retention rule is now handled by <strong>qflix-reaper</strong> (<code>scripts/maint/qflix-reaper.py</code>), a bespoke Python script on a daily systemd timer.
+          <strong>Uptime Kuma</strong> is by Louis Lam &mdash; started as a personal Hong Kong side-project and became the de-facto self-hosted status page (think open-source UptimeRobot). <strong>Maintainerr</strong> (NestJS + React) was the former 60-day retention engine &mdash; it stepped in after Deleterr was abandoned but was itself decommissioned 2026-06-20 after a Plex-ID resolution bug made its deletes unfixable. Retention (45 days per file) is now handled by <strong>qflix-reaper</strong> (<code>scripts/maint/qflix-reaper.py</code>), a bespoke Python script on a daily systemd timer.
         </p>
         <p>
           <strong>Tdarr</strong> wraps FFmpeg with a Node orchestrator and a worker-node model (&ldquo;servers&rdquo; + &ldquo;nodes&rdquo;). <strong>Seerr</strong> (the Overseerr / Jellyseerr family) is Next.js + TypeScript. <strong>qflix-dash</strong> &mdash; SvelteKit on the Node adapter &mdash; is the dashboard you see at the QFlix root URL. (It replaced <strong>Homarr</strong>, a Next.js board that was retired in 2026.)
@@ -1274,7 +1271,7 @@ qbittorrent 17041 | listmonk 42014 | uptime-kuma 42005 | tdarr 42018</code></pre
       <article class="card tut" id="q-tech-automation" data-tags="cron systemd timers automation app-cli mermaid bash shell">
         <h3>The automation glue &mdash; UCC <code>app-*</code> CLI, systemd timers, mermaid, bash <a class="qhash" href="#q-tech-automation">#</a></h3>
         <p>
-          <strong>UCC app-* CLI.</strong> Every UCC-managed app exposes an <code>app-&lt;name&gt;</code> command with an <code>upgrade</code> subcommand. The weekly sweep (<code>scripts/maint/app-upgrade-all.sh</code>) walks <code>~/.apps/*/</code>, calls <code>app-&lt;name&gt; upgrade</code> sequentially, and falls through a default skip list (postgres, mariadb, nginx, openvpn, tailscale, wireguard). Replaced the earlier Playwright-on-cp.ultra.cc clicker on 2026-05-13 &mdash; the CLI path is faster, has no browser dependency, and removes the AngularJS selector fragility.
+          <strong>UCC app-* CLI.</strong> Every UCC-managed app exposes an <code>app-&lt;name&gt;</code> command with an <code>upgrade</code> subcommand. The weekly sweep (<code>scripts/maint/app-upgrade-all.sh</code>) walks <code>~/.apps/*/</code>, calls <code>app-&lt;name&gt; upgrade</code> sequentially, skips every app that now runs natively, and applies a default skip list (postgres, mariadb, nginx, openvpn, tailscale, wireguard). Replaced the earlier Playwright-on-cp.ultra.cc clicker on 2026-05-13 &mdash; the CLI path is faster, has no browser dependency, and removes the AngularJS selector fragility.
         </p>
         <p>
           <strong>systemd user timers</strong> (not cron) for everything window-related, because timers handle missed runs gracefully across reboots. <strong>cron</strong> still runs a few simple hourly/nightly heartbeats. <strong>mermaid.js</strong> renders the diagrams in the README without any build step. <strong>bash</strong> for ~70% of the install / configure / smoke scripts &mdash; install scripts in <code>scripts/configure/</code> are numbered for execution order.

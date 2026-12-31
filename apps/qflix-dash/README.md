@@ -1,42 +1,43 @@
-# sv
+# qflix-dash
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
+The public QFlix home page: a SvelteKit app served by `adapter-node` as the user service `qflix-dash.service`, on a loopback port behind the box's nginx.
 
-## Creating a project
+It shows the service tiles, Plex and Seerr status, and the stack's own CPU and RAM use. Members can sign in with Plex and send a support message to the operator. It never shows another tenant's processes or anyone's viewing activity (requirements FR-DASH-01, FR-DASH-02 and FR-PRIV-01 in [`REQUIREMENTS.md`](../../REQUIREMENTS.md)).
 
-If you're seeing this, you've probably already done this step. Congrats!
+## Layout
 
-```sh
-# create a new project
-npx sv create my-app
+| Path | What |
+|---|---|
+| `src/routes/+page.svelte` | The board |
+| `src/routes/api/` | `status`, `usage`, `me`, `support`, `auth/plex/start` and `auth/plex/callback` |
+| `src/routes/healthz/` | Liveness answer |
+| `src/lib/server/` | Server-only code: config (`env.ts`), Plex, membership, session cookie, rate limit, status |
+| `tests/e2e/` | Playwright test |
+
+## Work on it
+
+From `apps/qflix-dash`, with Node 22.17 or newer:
+
+```bash
+npm install
+npm run dev        # local development server
+npm test           # vitest unit tests
+npm run check      # svelte-check; CI does not run this, so run it yourself
+npm run build      # production build in build/
 ```
 
-To recreate this project with the same configuration:
+Settings come from environment variables; the full list is in `src/lib/server/env.ts`. All have defaults, so the page starts without secrets, but the parts that need Plex, Seerr or Discord do not work.
 
-```sh
-# recreate this project
-npx sv@0.16.1 create --template minimal --types ts --install npm apps/qflix-dash
+## Deploy
+
+From the repo root on the workstation, with `secrets/` filled and outside the Monday 11:00-15:00 UTC window:
+
+```bash
+bash scripts/configure/90-qflix-dash-install.sh
 ```
 
-## Developing
+It builds here, copies `build/` to the box, writes the environment file, restarts the service and checks that the served page's assets resolve. `~/secrets/qflix-dash.discord_webhook` must already be on the box.
 
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
+The Node version on the box is pinned in [`versions.env`](../../versions.env) (`QFLIX_DASH_NODE_VERSION`).
 
-```sh
-npm run dev
-
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
-```
-
-## Building
-
-To create a production version of your app:
-
-```sh
-npm run build
-```
-
-You can preview the production build with `npm run preview`.
-
-> To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
+If the page loads but nothing on it works, the running process is older than the files: restart `qflix-dash.service`. The `dash-asset-integrity` canary watches for this.

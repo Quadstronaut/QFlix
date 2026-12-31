@@ -1,5 +1,7 @@
 # Runbook — autonomous buildarr v4/v5 patching session
 
+> **Historical record.** This one-time session belongs to 2026-05-11. Its patches live in `scripts/patches/` and `scripts/configure/60-buildarr-patches.sh`; the app and monitor facts below are out of date, so do not launch it again.
+
 Operator-facing companion to [`buildarr-v4-patch-session-prompt.md`](buildarr-v4-patch-session-prompt.md). Read this before launching the autonomous session — it's your safety net.
 
 ## What this session is

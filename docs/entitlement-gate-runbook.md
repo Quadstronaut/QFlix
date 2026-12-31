@@ -106,8 +106,8 @@ window.
 | 30 days from acceptance | anyone who accepts after that | `new_arrival_days` |
 | 7 days from going false | someone who *was* entitled and lapsed | `grace_days` |
 
-**Delete `amnesty_until` once it passes.** It is migration scaffolding, not
-policy.
+**The amnesty date has passed.** `amnesty_until` can be removed from the roster;
+it is migration scaffolding, not policy.
 
 ---
 
@@ -115,9 +115,9 @@ policy.
 
 **Five** conditions. All five must hold before anything mutates.
 
-1. `secrets/members.yaml` → `armed: true` *(currently `false`)*
-2. **Zero unresolved households** *(currently **ten** are unresolved)*
-3. `--execute` on the command line, via an on-box drop-in *(currently absent)*
+1. `secrets/members.yaml` → `armed: true` *(on)*
+2. **Zero unresolved households**
+3. `--execute` on the command line, via the on-box drop-in `execute.conf` *(present)*
 4. not inside the Monday 11:00–15:00 UTC window
 5. under `--max-mutations` (default 10; overflow **defers**, it does not abort)
 
@@ -126,17 +126,13 @@ policy.
 >
 > `gate_is_armed()` requires the switch **and** zero unresolved households. A
 > household is unresolved until it has `amount_usd`, `rail`, and — for any rail
-> that reports by email — `payer_ref`. **All ten** non-exempt households
-> currently carry `rail: null` and `amount_usd: null`.
->
-> So flipping `armed: true` today changes nothing, the log still says
-> `armed=False`, and the natural next move is to fill in rail + amount for all
-> ten in a single edit. **That arms all ten simultaneously**, on a shared
-> deadline, with no rehearsal.
+> that reports by email — `payer_ref`. So one new incomplete household stops
+> every mutation, and completing several at once starts acting on all of them
+> in the same run.
 >
 > **Resolve households ONE AT A TIME.** Watch a full run between each. The first
 > one you resolve is your rehearsal — if it does something you did not expect,
-> you have nine untouched households and a `git checkout` to fall back on.
+> the others are untouched and you have a copy of the roster to fall back on.
 >
 > The blast-radius tripwire is the net under this, not a substitute for it: it
 > refuses any run reducing more than a third of governed households. It converts
@@ -159,7 +155,7 @@ python3 ~/scripts/maint/qflix-entitlement.py
 
 # 2. the drop-in (NOT in the repo — same ritual as the reaper)
 mkdir -p ~/.config/systemd/user/manitoba-maint-entitlement.service.d
-cat > ~/.config/systemd/user/manitoba-maint-entitlement.service.d/armed.conf <<'EOF'
+cat > ~/.config/systemd/user/manitoba-maint-entitlement.service.d/execute.conf <<'EOF'
 [Service]
 ExecStart=
 ExecStart=/usr/bin/python3 %h/scripts/maint/qflix-entitlement.py --execute

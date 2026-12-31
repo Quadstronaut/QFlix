@@ -1,6 +1,6 @@
 # Operator-deferred manual steps
 
-**Last reconciled against the live box: 2026-07-30.**
+**Last reconciled against the live box: 2026-12-31.**
 
 > **This file is a liability, not a backlog.** QFlix is live and is several
 > people's primary source of entertainment. Anything sitting here is a piece of
@@ -17,18 +17,16 @@
 
 ## Open — genuinely needs the operator
 
-### Notifiarr CLIENT daemon — a redundant Plex push path (DECISION, not work)
+Nothing is open.
 
-Plex push events (play / pause / scrobble) can reach Notifiarr either through
-its client daemon on the box plus a Plex webhook, or through Tautulli's Webhook
-agent. **Tautulli's path has been wired and working since 2026-05-09**, so the
-client daemon is a *duplicate* channel, not a missing one.
+---
 
-Nothing is broken and nothing is missing. This stays open only as a standing
-choice: run a second, redundant path or not. Default is **no** — it is one more
-daemon competing for the slot's thread budget for zero new signal.
+## Closed 2026-12-31
 
-**Owner:** operator · **Reason dated:** 2026-07-30 · **Blocks nothing.**
+### Notifiarr client daemon: moot
+
+Notifiarr was purged on 2026-05-10 (the Discord webhook is the only channel),
+and the box has no Notifiarr app. There is no second Plex push path to decide on.
 
 ---
 

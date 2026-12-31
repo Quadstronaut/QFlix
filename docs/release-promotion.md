@@ -107,7 +107,7 @@ latter doesn't.
 | Newsletter templates, copy edits | Configure scripts that touch *arr state |
 | Smoke-test additions | Buildarr declarative configs |
 | Canary scripts, observability tweaks | Tdarr flow JSON + workflow attach |
-| Documentation | Maintainerr rules, Kometa libraries |
+| Documentation | Kometa libraries |
 | Anything Manitoba-internal | Anything a customer node would replay |
 
 In practice every commit lands on master. The tag is what *customer*
