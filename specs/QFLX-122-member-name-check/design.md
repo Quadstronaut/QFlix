@@ -1,7 +1,9 @@
 ---
 spec: QFLX-122-member-name-check
 phase: design
-status: draft
+status: approved
+approved: 2026-12-30
+body_sha: 8c226481b4f965481ef20ce1b3663056b3a6c5483901ef41242824f42497305e
 ---
 # The member-name check reads every tracked file: design
 

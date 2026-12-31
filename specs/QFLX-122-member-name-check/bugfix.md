@@ -1,8 +1,10 @@
 ---
 spec: QFLX-122-member-name-check
 phase: bugfix
-status: draft
+status: approved
 baseline: REQUIREMENTS.md@c29616c
+approved: 2026-12-30
+body_sha: 889342dfe013e3e244fd0c4c7199474b87f9436479888a8fcc1905af3e3cd997
 ---
 # The member-name check reads every tracked file: bugfix
 
