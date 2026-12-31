@@ -353,9 +353,29 @@ The numbered requirements, and nothing else. A job that needs requirements or ta
 - Story: As a member, I want what I watch kept private, so that QFlix never exposes my activity.
 - Acceptance:
   - THE SYSTEM SHALL not surface any member's viewing activity (who watched what, who is streaming now) in any dashboard, tool, report or log the repo produces; content presence and counts are allowed.
-  - THE SYSTEM SHALL keep member emails, usernames and real hostnames out of every tracked file, enforced by tests over `git ls-files`.
+  - THE SYSTEM SHALL keep member emails, usernames and real hostnames out of every tracked file, enforced by tests over `git ls-files`: FR-PRIV-02 and FR-PRIV-03.
   - WHEN a member address must appear in an operator message THE SYSTEM SHALL mask it.
   - Member identity in collected logs: FR-LOG-03 and FR-LOG-04.
+
+### FR-PRIV-02 Member names and public addresses are refused in every tracked text file (added)
+
+- Satisfied by: `tests/unit/test_no_pii_in_repo.py` (`pii_findings`)
+- Story: As a member, I want my name kept out of the public code, so that nobody learns from it what I watch.
+- Acceptance:
+  - WHEN a tracked JSON, JSONL, YAML, TOML, XML or CSV file, a Markdown table, or an object or tag written inside any other text file pairs a member key with a usage key THE SYSTEM SHALL fail unless the name is synthetic (`user-<x>`).
+  - WHEN a key that only ever holds a member's name (`friendly_name`, `displayName`, `plexUsername`, `jellyfinUsername`, `requestedBy`) has a literal value THE SYSTEM SHALL fail unless the value is synthetic, with or without a usage key beside it.
+  - WHEN a name is the key of an activity row THE SYSTEM SHALL fail unless it is synthetic.
+  - WHEN any tracked text file holds a public IPv4 address, dotted or in the dashed `plex.direct` form, THE SYSTEM SHALL fail.
+  - IF a structured file cannot be parsed THEN THE SYSTEM SHALL still check it as plain text.
+- Known limit: a name in running prose has the shape of any other word, so no test sees it.
+
+### FR-PRIV-03 A finding never repeats what it found (added)
+
+- Satisfied by: `tests/unit/test_no_pii_in_repo.py`
+- Story: As a member, I want a failed check to hide what it caught, so that the public test log does not publish it.
+- Acceptance:
+  - WHEN any check in the file fails THE SYSTEM SHALL print the file and the line or path only, never the name, address or hostname.
+  - WHEN part of a path could itself be a name or an address THE SYSTEM SHALL print `*` in its place.
 
 ### FR-SEC-01 Secrets
 
