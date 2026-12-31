@@ -38,6 +38,7 @@ WHEN THIS FAILS
 Do not add an exemption. Move the value into `secrets/` and read it at runtime,
 the way `seedbox.host`, `plex.token` and every API key already work.
 """
+import bisect
 import csv
 import io
 import ipaddress
@@ -124,9 +125,15 @@ def _tracked_text_files():
             raw = p.read_bytes()
             # PowerShell's `>` writes UTF-16; without this such a file is skipped.
             utf16 = raw.startswith((b"\xff\xfe", b"\xfe\xff"))
-            yield rel.replace("\\", "/"), raw.decode("utf-16" if utf16 else "utf-8-sig")
-        except (UnicodeDecodeError, OSError):
-            continue          # binary or unreadable: cannot carry a readable address
+            if b"\0" in raw and not utf16:
+                continue      # binary: cannot carry a readable address
+            try:
+                text = raw.decode("utf-16" if utf16 else "utf-8-sig")
+            except UnicodeDecodeError:
+                text = raw.decode("latin-1")      # one odd byte must not hide a file
+            yield rel.replace("\\", "/"), text
+        except OSError:
+            continue
 
 
 class _Files(list):
@@ -275,52 +282,64 @@ _USAGE_KEYS = frozenset({"hours", "plays", "count", "total_plays",
 _ROW_PARENT = re.compile(r"(?:users|members|by_user|watch|requests)(?:_\d+d)?")
 
 SYNTHETIC_USER = re.compile(r"^user-[a-z0-9]+$")
-_TEMPLATE = re.compile(r"(?:user-)?(?:<[^<>]*>|\$?\{[^{}]*\}|\$\w+|%[sd])")
+# `<name>`, `{name}`, `{{ name }}`, `${name}`, `$name`, `$($u.Name)`, `%s`
+_TEMPLATE = re.compile(r"<[^<>]*>|\{\{[^{}]*\}\}|\$?\{[^{}]*\}|\$\([^()]*\)|\$[\w.]+|%[sd]")
 _OPERATOR = "quadstronaut"
 
 IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?!\d|\.\d)")
 # Plex host names carry the address with dashes: <a-b-c-d>.<hash>.plex.direct
 _DASHED_IPV4 = re.compile(r"(?<![\w-])(?:\d{1,3}-){3}\d{1,3}(?=\.[^\s/\"']*plex\.direct)",
                           re.IGNORECASE)
-_VERSION_BEFORE = re.compile(r"(?:\bversion\b[^\n]{0,30}|(?<![A-Za-z])v)$", re.IGNORECASE)
-# Public by the numbers, but they name nobody: Google's resolver and the
-# counting placeholder. Tests of the log masker need one that is global.
-_NOBODY = frozenset({"8.8.8.8", "1.2.3.4"})
+# What stands right before a four-part version: `version 1.41.2.92`, `v1...`,
+# `PLEX_VERSION=`, `Chrome/`, `bazarr==`, `linuxserver/sonarr:`. Nothing looser:
+# "version 1.41 on <address>" must still be found.
+_VERSION_BEFORE = re.compile(
+    r"(?:(?i:version)[\"'`]?\]?[\s\"'`(:=]*|(?<![A-Za-z])[vV]"
+    r"|(?<![\w/.-])[A-Z][A-Za-z]*/|\w==|\w/[\w.-]+:)$")
+# Public by the numbers, but they name nobody: Google's resolver (tests of the
+# log masker need one that is global), the counting placeholder, and the sample
+# version number of the log masker's specification.
+_NOBODY = frozenset({"8.8.8.8", "1.2.3.4", "2.3.1.4"})
 
 _KEY_CHARS = r"[A-Za-z_]\w*"
 # `"user": "x"`, `user="x"`, `row["user"] == 'x'`, `"user" to "x"`. Only quoted
 # values: a bare word in code is a variable or a type.
 _PAIR = re.compile(
-    r"(?<![\w$-])[\"'`]?(?P<key>" + _KEY_CHARS + r")[\"'`]?\]?\s*(?::|=>|={1,3}|\bto\b)"
+    r"(?<![\w$-])[\"'`]?(?P<key>" + _KEY_CHARS + r")[\"'`]?\]?\s*(?P<op>:|=>|={1,3}|\bto\b)"
     r"(?:\s*(?:\"(?P<a>[^\"\n]*)\"|'(?P<b>[^'\n]*)'|`(?P<c>[^`\n]*)`))?")
 # One line of YAML, INI or .env, where a value needs no quotes.
 _SETTING = re.compile(
-    r"^(?P<indent>\s*)(?P<dash>-\s+)?[\"']?(?P<key>" + _KEY_CHARS + r")[\"']?\s*"
-    r"(?P<sep>[:=])\s*(?P<value>[^\s#].*?)?\s*(?P<end>[,;]?)\s*$")
+    r"^(?P<indent>\s*)(?P<dash>-\s+)?[\"']?(?P<key>[A-Za-z_][\w-]*)[\"']?\s*"
+    r"(?P<sep>[:=])\s*(?P<value>[^\s#].*?)?(?P<end>[,;]?)$")
 _QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'")
 _CODE = (".py", ".kt", ".kts", ".ts", ".js", ".cjs", ".mjs", ".svelte", ".sh", ".ps1", ".bat")
 _TYPE_WORD = re.compile(r"(?:str|string|int|number|bool|any|none|null|optional|undefined)\b",
                         re.IGNORECASE)
-_ELEMENT = re.compile(r"<(?P<key>" + _KEY_CHARS + r")>(?P<value>[^<>\n]*)</(?P=key)>")
+_ELEMENT = re.compile(r"<(?P<key>" + _KEY_CHARS + r")(?:\s[^<>]*)?>(?P<value>[^<>\n]*)</(?P=key)>")
 _TAG = re.compile(r"<[A-Za-z][^<>]*>")
 _NUMBER = re.compile(r"[\"']?\d+(?:\.\d+)?[\"']?")
-_ROW_MAX = 600        # longer than any one row; a function body is not a row
+_ROW_MAX = 600        # a longer block is a function body, unless it opens like a record
+_RECORD = re.compile(r"\s*[\"'`]\w+[\"'`]\s*(?::|=>|\bto\b)")
 
 
 def _is_real_name(value, allow_operator=True):
     """False for what may stand in a public file in a name's place."""
     value = value.strip()
-    if not value or SYNTHETIC_USER.match(value) or _TEMPLATE.fullmatch(value):
+    if not value or SYNTHETIC_USER.match(value) or EMAIL.fullmatch(value):
+        return False          # the address test above judges an address
+    rest = _TEMPLATE.sub("", value)
+    if rest != value and not re.search(r"\w", rest.removeprefix("user-")):
         return False
-    if EMAIL.fullmatch(value):
-        return False          # the address test above judges it
+    if value in _NAME_KEYS | _ALWAYS_NAME_KEYS:
+        return False          # a field mapped to a field
     return not (allow_operator and value.lower() == _OPERATOR)
 
 
 def _public_ips(s):
     for m in IPV4.finditer(s):
         try:
-            if ipaddress.IPv4Address(m.group(0)).is_global:
+            ip = ipaddress.IPv4Address(m.group(0))
+            if ip.is_global and not ip.is_multicast:
                 yield m
         except ipaddress.AddressValueError:
             continue          # 999.1.2.3 etc: not an address at all
@@ -330,11 +349,11 @@ def _row_findings(pairs, allow_operator=True):
     """What is wrong with one row, given as (key, value or None) pairs."""
     usage = any(k in _USAGE_KEYS for k, _ in pairs)
     for key, value in pairs:
-        if not isinstance(value, str) or not _is_real_name(value, allow_operator):
+        if not isinstance(value, str):
             continue
-        if key in _ALWAYS_NAME_KEYS:
+        if key in _ALWAYS_NAME_KEYS and _is_real_name(value):
             yield "non-synthetic name in a member field"
-        elif usage and key in _NAME_KEYS:
+        elif usage and key in _NAME_KEYS and _is_real_name(value, allow_operator):
             yield "non-synthetic user in an activity row"
 
 
@@ -346,7 +365,12 @@ def _path_key(key):
     return key if known else "*"
 
 
-def _walk(node, path, is_json, parent=""):
+def _walk(node, path, is_json, parent="", seen=None):
+    seen = set() if seen is None else seen
+    if isinstance(node, (dict, list)):
+        if (id(node), parent) in seen:
+            return            # a YAML alias: the same node again
+        seen.add((id(node), parent))
     if isinstance(node, dict):
         pairs = [(str(k), v) for k, v in node.items()]
         for what in _row_findings(pairs, allow_operator=not is_json):
@@ -355,10 +379,10 @@ def _walk(node, path, is_json, parent=""):
             if (_ROW_PARENT.fullmatch(parent) and isinstance(value, dict)
                     and _USAGE_KEYS & {str(k) for k in value} and _is_real_name(key)):
                 yield "%s.*: non-synthetic name as a key" % path
-            yield from _walk(value, "%s.%s" % (path, _path_key(key)), is_json, key)
+            yield from _walk(value, "%s.%s" % (path, _path_key(key)), is_json, key, seen)
     elif isinstance(node, list):
         for i, value in enumerate(node):
-            yield from _walk(value, "%s[%d]" % (path, i), is_json)
+            yield from _walk(value, "%s[%d]" % (path, i), is_json, "", seen)
     elif is_json and isinstance(node, str) and any(_public_ips(node)):
         yield "%s: public IPv4" % path
 
@@ -369,8 +393,8 @@ def _element(e):
     for child in e:
         if len(child) or child.attrib:
             nested.append(_element(child))
-        else:
-            row[child.tag.rsplit("}", 1)[-1]] = child.text or ""
+        if not len(child):
+            row[str(child.tag).rsplit("}", 1)[-1]] = child.text or ""
     return {**row, " nested": nested}
 
 
@@ -401,33 +425,54 @@ def _parsed_findings(rel, text):
     elif kind in ("xml", "svg"):
         yield from _walk(_element(ElementTree.fromstring(text)), "$", False)
     elif kind in ("csv", "tsv"):
-        table = csv.reader(io.StringIO(text), delimiter="\t" if kind == "tsv" else ",")
+        head = text.split("\n", 1)[0]
+        table = csv.reader(io.StringIO(text), delimiter=max(",;\t", key=head.count))
         yield from _table_findings(list(enumerate(table, 1)), "row")
 
 
 # -- Pass 2: plain text -----------------------------------------------------
 
-def _objects(text):
-    """Yield (start, own text) for each {...} and (...), nested ones emptied."""
+def _objects(text, brackets):
+    """Yield (start, own text, parent start) for each {...} and (...).
+
+    Nested ones are emptied in the own text. The parent is the {...} around it.
+    """
     stack = []
-    for m in re.finditer(r"[{}()]", text):
-        if m.group() in "{(":
-            stack.append((m.start(), m.group(), []))
-        elif stack and stack[-1][1] == {"}": "{", ")": "("}[m.group()]:
+    for m in brackets.finditer(text):
+        c = m.group()
+        if c in ("{", "("):
+            stack.append((m.start(), c, []))
+        elif c in ("}", ")") and stack and stack[-1][1] == {"}": "{", ")": "("}[c]:
             start, _, inner = stack.pop()
             own, pos = [], start + 1
             for a, b in inner:
                 own += text[pos:a], text[a], text[b - 1]
                 pos = b
             own.append(text[pos:m.start()])
-            yield start, "".join(own)
+            yield start, "".join(own), next((p for p, k, _ in reversed(stack) if k == "{"), None)
             if stack:
                 stack[-1][2].append((start, m.end()))
 
 
+_BRACKETS = re.compile(r"[{}()]")
+# The same, but a bracket inside a one-line string is only a character.
+_BRACKETS_NOT_QUOTED = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"|[{}()]")
+
+
 def _pairs(s):
     for m in _PAIR.finditer(s):
-        yield m.group("key"), next((v for v in m.group("a", "b", "c") if v is not None), None)
+        if m.group("op") not in ("==", "==="):        # a comparison is not a row
+            yield m.group("key"), next((v for v in m.group("a", "b", "c") if v is not None), None)
+
+
+def _flow_pairs(own):
+    """The pairs of an unquoted YAML object: {user: x, plays: 3}."""
+    pairs = []
+    for part in re.split(r"[,\n]", own):
+        m = _SETTING.match(part.strip())
+        if m:
+            pairs.append((m.group("key"), _setting_value(m, False)))
+    return [(k, v) for k, v in pairs if k not in _USAGE_KEYS or _NUMBER.fullmatch(v or "")]
 
 
 def _key_before(text, pos):
@@ -437,57 +482,78 @@ def _key_before(text, pos):
     return (m.group(2).strip(), bool(m.group(1))) if m else ("", False)
 
 
-def _text_findings(rel, text):
-    # Escaped JSON inside a string literal reads the same once the backslashes
-    # before quotes are gone. No newline is touched, so line numbers hold.
-    text = text.replace('\\"', '"')
-
-    def at(pos, what):
-        return "line %d: %s" % (_line(text, pos), what)
-
-    opens = []
-    for start, own in _objects(text):
-        if len(own) > _ROW_MAX:
+def _object_findings(rel, text, brackets):
+    in_code = rel.lower().endswith(_CODE)
+    for start, own, parent in _objects(text, brackets):
+        if len(own) > _ROW_MAX and not _RECORD.match(own):
             continue
         pairs = list(_pairs(own))
         for what in _row_findings(pairs):
-            yield at(start, what)
-        if text[start] == "{" and _USAGE_KEYS & {k for k, _ in pairs}:
-            opens.append(start)
-    for start in opens:
-        # The object around this one, by counting braces back.
-        depth, pos = 0, start - 1
-        while pos >= 0 and start - pos < 20 * _ROW_MAX:
-            depth += {"}": 1, "{": -1}.get(text[pos], 0)
-            if depth < 0:
-                break
-            pos -= 1
-        if depth < 0 and _ROW_PARENT.fullmatch(_key_before(text, pos)[0]):
+            yield start, what
+        if text[start] != "{":
+            continue
+        if not in_code:
+            flow = _flow_pairs(own)
+            # In a document this may be code, where a bare word is a variable.
+            if not rel.lower().endswith(".md") or any(k in _USAGE_KEYS for k, _ in flow):
+                for what in _row_findings(flow):
+                    yield start, what
+        if parent is not None and any(k in _USAGE_KEYS for k, _ in pairs) \
+                and _ROW_PARENT.fullmatch(_key_before(text, parent)[0]):
             name, quoted = _key_before(text, start)
             # A bare key is a variable in Python and a literal in JavaScript.
             if _is_real_name(name) and (quoted or not rel.endswith(".py")):
-                yield at(start, "non-synthetic name as a key")
+                yield start, "non-synthetic name as a key"
 
-    for m in _TAG.finditer(text):
+
+def _text_findings(rel, text):
+    # Escaped JSON inside a string literal reads the same once the backslashes
+    # before quotes are gone. No newline is touched, so line numbers hold.
+    plain = text.replace('\\"', '"')
+    for body, brackets in ((plain, _BRACKETS), (text, _BRACKETS_NOT_QUOTED)):
+        lines = _Lines(body)
+        for pos, what in _object_findings(rel, body, brackets):
+            yield lines.at(pos, what)
+
+    lines = _Lines(plain)
+    for m in _TAG.finditer(plain):
         for what in _row_findings(list(_pairs(m.group()))):
-            yield at(m.start(), what)
+            yield lines.at(m.start(), what)
+    row, end = [], 0
+    for m in _ELEMENT.finditer(plain):
+        if row and plain[end:m.start()].strip():
+            row = []          # something between them: another row
+        row.append((m.group("key"), m.group("value")))
+        end = m.end()
+        for what in _row_findings(row):
+            yield lines.at(m.start(), what)
     # These fields need no usage beside them, so they need no object either.
-    for rx, groups in ((_PAIR, ("a", "b", "c")), (_ELEMENT, ("value",))):
-        for m in rx.finditer(text):
-            value = next((v for v in m.group(*groups, groups[0]) if v is not None), None)
+    for m in _PAIR.finditer(plain):
+        if m.group("key") in _ALWAYS_NAME_KEYS:
+            value = next((v for v in m.group("a", "b", "c") if v is not None), None)
             for what in _row_findings([(m.group("key"), value)]):
-                yield at(m.start(), what)
+                yield lines.at(m.start(), what)
 
-    yield from _line_findings(rel, text)
+    yield from _line_findings(rel, plain)
 
-    for m in _public_ips(text):
-        before = text[max(0, m.start() - 45):m.start()]
+    for m in _public_ips(plain):
+        before = plain[max(0, m.start() - 45):m.start()]
         if m.group() not in _NOBODY and not _VERSION_BEFORE.search(before):
-            yield at(m.start(), "public IPv4")
-    for m in _DASHED_IPV4.finditer(text):
+            yield lines.at(m.start(), "public IPv4")
+    for m in _DASHED_IPV4.finditer(plain):
         dotted = m.group().replace("-", ".")
         if dotted not in _NOBODY and any(_public_ips(dotted)):
-            yield at(m.start(), "public IPv4")
+            yield lines.at(m.start(), "public IPv4")
+
+
+class _Lines:
+    """Line numbers by position, without counting from the top each time."""
+
+    def __init__(self, text):
+        self.starts = [m.end() for m in re.finditer("\n", text)]
+
+    def at(self, pos, what):
+        return "line %d: %s" % (bisect.bisect_right(self.starts, pos) + 1, what)
 
 
 def _setting_value(m, in_code):
@@ -501,35 +567,47 @@ def _setting_value(m, in_code):
     # inside a string -- and then only a full activity row is clear enough.
     if m.group("end") or re.search(r"[()\[\]{}\"'|]", value) and not _TEMPLATE.fullmatch(value):
         return None
-    if in_code and (m.group("sep") == "=" or m.group("key") in _ALWAYS_NAME_KEYS):
+    if in_code and m.group("key") in _ALWAYS_NAME_KEYS:
         return None
     return None if _TYPE_WORD.match(value) else value
 
 
 def _line_findings(rel, text):
-    """Markdown tables, and runs of `key: value` lines."""
+    """Markdown tables, and blocks of `key: value` lines."""
     in_code = rel.lower().endswith(_CODE)
-    table, run = [], []
+    table, blocks = [], []    # blocks: [(indent, first line, pairs)], outermost first
 
-    def flush_run():
-        pairs = [(k, v) for _, _, k, v in run
-                 if k not in _USAGE_KEYS or _NUMBER.fullmatch(v or "")]
-        for what in _row_findings(pairs):
-            yield "line %d: %s" % (run[0][0], what)
+    def close(indent):
+        """End every block that is indented at least this far."""
+        while blocks and blocks[-1][0] >= indent:
+            _, first, pairs = blocks.pop()
+            for what in _row_findings([(k, v) for k, v in pairs
+                                       if k not in _USAGE_KEYS or _NUMBER.fullmatch(v or "")]):
+                yield "line %d: %s" % (first, what)
 
     for n, line in enumerate(text.splitlines() + [""], 1):
-        if line.lstrip().startswith("|"):
-            table.append((n, line.strip().strip("|").split("|")))
+        line = line.rstrip()
+        cells = re.match(r"[\s>#+]*(\|.*)", line)
+        if cells:
+            table.append((n, cells.group(1).strip("|").split("|")))
         elif table:
             yield from _table_findings(table, "line")
             table = []
+        if line.lstrip().startswith("#"):
+            continue          # a comment does not end a block
         m = _SETTING.match(line)
-        indent = len(m.group("indent") + (m.group("dash") or "")) if m else -1
-        if run and (not m or m.group("dash") or indent != run[0][1]):
-            yield from flush_run()
-            run = []
-        if m:
-            run.append((n, indent, m.group("key"), _setting_value(m, in_code)))
+        if m and in_code and m.group("sep") == "=":
+            m = None          # two assignments in a row are not a record
+        if not m:
+            indent = len(line) - len(line.lstrip())
+            yield from close(indent if line else 0)
+            continue
+        indent = len(m.group("indent") + (m.group("dash") or ""))
+        yield from close(indent if m.group("dash") else indent + 1)
+        if not blocks or blocks[-1][0] < indent:
+            blocks.append((indent, n, []))
+        blocks[-1][2].append((m.group("key"), _setting_value(m, in_code)))
+    yield from close(0)
 
 
 def pii_findings(rel, text):
@@ -543,9 +621,11 @@ def pii_findings(rel, text):
     for prefix, name, part in parts:
         try:
             found += [prefix + f for f in _parsed_findings(name, part)]
-        except (ValueError, yaml.YAMLError, ElementTree.ParseError, csv.Error, RecursionError):
-            pass              # broken on purpose, or a template: pass 2 reads it
-    return found + list(_text_findings(rel, text))
+        except Exception:     # noqa: BLE001
+            # Broken on purpose, or a template: pass 2 reads it. Everything is
+            # caught because PyYAML lets a KeyError out that quotes the value.
+            pass
+    return list(dict.fromkeys(found + list(_text_findings(rel, text))))
 
 
 def test_no_member_names_or_public_ips_in_tracked_files(tracked):
@@ -589,6 +669,17 @@ ROWS = {
     "shell heredoc": ("a.sh", 'cat <<E\n{"user":"%s","plays":3}\nE\n'),
     "html": ("a.html", '<li user="%s" plays="3">x</li>\n'),
     "name as a key, typescript": ("a.ts", "const d = { members: { %s: { plays: 3 } } };\n"),
+    "xml in a document": ("a.md", "<row>\n <user>%s</user>\n <plays>3</plays>\n</row>\n"),
+    "xml that does not parse": ("a.xml", "<r><row><user>%s</user><plays>3</plays></row>"),
+    "xml element with an attribute": ("a.xml", '<r><user id="7">%s</user><plays>3</plays></r>'),
+    "yaml flow in a document": ("a.md", "- {user: %s, plays: 3}\n"),
+    "yaml flow in a template": ("a.j2", "- {user: %s, plays: 3}\n{{ x }}\n"),
+    "yaml with a block, a comment and an odd key between": (
+        "a.md", "- user: %s\n  last:\n    title: x\n  # note\n  last-seen: 1\n  plays: 3\n"),
+    "bracket inside a string": ("a.md", '{"user": "%s", "title": "Oh no :(", "plays": 3}\n'),
+    "a long record": ("a.py", 'R = {"user": "%s", "summary": "' + "x" * 900 + '", "plays": 3}\n'),
+    "quoted markdown table": ("a.md", "> | user | plays |\n> |---|---|\n> | %s | 3 |\n"),
+    "csv with semicolons": ("a.csv", "user;plays\n%s;3\n"),
     "no ending": ("Caddyfile", '{"user": "%s", "plays": 3}\n'),
     "name as a key, json": ("a.json", '{"by_user": {"%s": {"plays": 3}}}'),
     "name as a key, yaml": ("a.yaml", "watch_30d:\n  %s:\n    hours: 9\n"),
@@ -629,9 +720,53 @@ def test_a_public_address_is_found_in_every_file_kind(rel):
         found = pii_findings(rel, 'addr = "%s"\n' % bad)
         assert found, "missed"
         assert _ADDR not in "".join(found) and _DASHED not in "".join(found)
-    for fine in ("203.0.113.10", "10.0.0.1", "127.0.0.1", "8.8.8.8", "v2.6.5.56",
-                 "Version 2.3.1.4", "2.6.5.5623", "203-0-113-10.abc123.plex.direct"):
+    for fine in ("203.0.113.10", "10.0.0.1", "127.0.0.1", "239.255.255.250", "8.8.8.8",
+                 "2.6.5.5623", "203-0-113-10.abc123.plex.direct"):
         assert pii_findings(rel, 'addr = "%s"\n' % fine) == [], fine
+
+
+def test_a_version_number_is_not_an_address_but_does_not_hide_one():
+    for fine in ("v2.6.5.56", "Version 1.41.2.92", "PLEX_VERSION=1.41.2.92", "Chrome/131.0.0.0",
+                 "bazarr==1.5.1.12", "linuxserver/sonarr:4.0.9.244", '{"version": "1.41.2.92"}',
+                 'AssemblyVersion("1.0.0.0")'):
+        assert pii_findings("a.md", fine + "\n") == [], fine
+    for bad in ("Plex version 1.41 on %s:32400", '{"version": "4.2", "ip": "%s"}',
+                "http://%s/", "host:%s", "from %s"):
+        assert pii_findings("a.md", bad % _ADDR + "\n"), bad
+
+
+@pytest.mark.parametrize("kind", ["json", "yaml", "yml flow", "yaml, second document", "toml",
+                                  "xml attributes", "xml elements", "csv", "tsv"])
+def test_structured_files_are_found_by_their_parser_too(kind):
+    """The text pass sees most of these as well, so each reader is asked alone."""
+    rel, sample = ROWS[kind]
+    assert list(_parsed_findings(rel, sample.replace("%s", _NAME)))
+    assert list(_parsed_findings(rel, sample.replace("%s", "user-b"))) == []
+
+
+def test_a_parser_error_neither_escapes_nor_quotes_the_value():
+    # PyYAML answers this with KeyError('<the value>').
+    found = pii_findings("a.yaml", "a: !!bool %s\nuser: %s\nplays: 3\n" % (_NAME, _NAME))
+    assert found and _NAME not in "".join(found)
+
+
+def test_a_yaml_alias_bomb_is_read_once():
+    bomb = "a0: &a0 {user: %s, plays: 3}\n" % _NAME + "".join(
+        "a%d: &a%d [%s]\n" % (i, i, ", ".join(["*a%d" % (i - 1)] * 9)) for i in range(1, 30))
+    assert len(list(_parsed_findings("a.yaml", bomb))) <= 2
+
+
+def test_an_odd_byte_or_utf16_does_not_hide_a_file(tmp_path, monkeypatch):
+    row = "user,plays,note\n%s,3,caf\u00e9\n" % _NAME
+    for name, codec in (("l.csv", "latin-1"), ("w.csv", "utf-16"), ("u.csv", "utf-8-sig")):
+        (tmp_path / name).write_bytes(row.encode(codec))
+    (tmp_path / "p.png").write_bytes(b"\x89PNG\0\0")
+    monkeypatch.setitem(globals(), "REPO", tmp_path)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    files = dict(_tracked_text_files())
+    assert sorted(files) == ["l.csv", "u.csv", "w.csv"]
+    assert all(pii_findings(rel, text) for rel, text in files.items())
 
 
 def test_a_name_or_address_in_a_json_path_is_not_printed():
@@ -648,7 +783,12 @@ def test_ordinary_code_and_settings_are_not_findings():
             ("a.py", 'run(["systemctl", "--user", "show"])\ncount = 3\n'),
             ("a.py", "class Row:\n    user: str\n    count: int\n"),
             ("a.py", 'row = {\n    "requested_by": who,\n    "count": 3,\n}\n'),
-            ("a.sh", "user=$1\ncount=0\n"),
+            ("a.sh", 'user="root"\ncount=0\n'),
+            ("a.ts", 'if (user === "admin" && count === 0) {}\n'),
+            ("a.ts", "const u = { displayName: `${first} ${last}`, plays: 3 };\n"),
+            ("a.svelte", 'x = { displayName: "{{ name }}" }\n'),
+            ("a.ps1", '$r = @{ displayName = "$($u.Name)"; plays = 3 }\n'),
+            ("a.py", 'FIELDS = {"displayName": "display_name"}\n'),
             ("a.py", "user = name\ncount = 0\n"),
             ("a.md", 'row = {\n    "requested_by": (r.get("requestedBy") or {}).get("email"),\n}\n'),
             ("a.md", "displayName: string;\nfriendly_name: str\n"),
@@ -664,6 +804,7 @@ def test_the_operators_account_passes_except_in_a_json_activity_row():
     row = '{"user": "quadstronaut", "plays": 3}'
     assert pii_findings("a.py", "ROW = %s\n" % row) == []
     assert pii_findings("a.json", row) == ["$: non-synthetic user in an activity row"]
+    assert pii_findings("a.json", '{"displayName": "quadstronaut"}') == []
 
 
 @pytest.mark.parametrize("check,leak", [
