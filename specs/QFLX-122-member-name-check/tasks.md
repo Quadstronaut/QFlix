@@ -1,7 +1,7 @@
 ---
 spec: QFLX-122-member-name-check
 phase: tasks
-status: approved
+status: closed
 variant: quick
 approved: 2026-12-30
 body_sha: b6a5d56a3140675d811580207f6b14b9b6a306cae3b0f30bd27203d25ca536d2
@@ -16,7 +16,7 @@ body_sha: b6a5d56a3140675d811580207f6b14b9b6a306cae3b0f30bd27203d25ca536d2
   - tier: standard
   - type: test
 
-- [ ] **T2** Fold the changed requirements into the baseline; full proof
+- [x] **T2** Fold the changed requirements into the baseline; full proof
   - covers: FR-PRIV-02, FR-PRIV-03
   - files: `REQUIREMENTS.md`
   - check: `bash tests/run.sh -q`
